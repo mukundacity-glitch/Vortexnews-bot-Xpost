@@ -113,9 +113,13 @@ class VerificationEngine:
             historical = self.repository.claims_for_family(
                 provisional_family, observed_since=since
             )
-            # Legacy verification history may contain RSS, social, club-site or
-            # other non-FPL claims. They must never enrich an API-only live post.
-            historical = [claim for claim in historical if _is_fpl_api_claim(claim)]
+            # When the current live batch is FPL-only, legacy RSS, social,
+            # club-site or other claims must not enrich its API-only decision.
+            # Other explicit verification workflows retain their own source policy.
+            if claims and all(_is_fpl_api_claim(claim) for claim in claims):
+                historical = [
+                    claim for claim in historical if _is_fpl_api_claim(claim)
+                ]
             merged = {claim.id: claim for claim in [*historical, *claims]}
             claims = list(merged.values())
             event_claims = [c for c in claims if c.event_type == event]
