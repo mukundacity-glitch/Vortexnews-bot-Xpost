@@ -1,0 +1,90 @@
+{
+  "task_id": "task1_fplvortex_gw_reports",
+  "task_name": "FPLVORTEX GW Reports",
+  "task_owner": "existing ChatGPT Scheduled Task 1",
+  "create_duplicate_task": false,
+  "invocation": {
+    "timezone": "America/New_York",
+    "daily_check_time": "08:00",
+    "cadence": "once_daily_catch_up",
+    "kickoff_relative_guarantee": false
+  },
+  "deliverables": [
+    {
+      "id": "pre_gameweek_deep_research",
+      "frequency": "once_per_upcoming_gameweek",
+      "status_required": true
+    },
+    {
+      "id": "chip_strategy",
+      "target_offset_hours_before_first_kickoff": 6,
+      "status_required": true
+    },
+    {
+      "id": "press_conference_team_news",
+      "target_offset_hours_before_first_kickoff": 4,
+      "requires_explicit_authoritative_readiness": true,
+      "status_required": true
+    },
+    {
+      "id": "post_gameweek_review",
+      "minimum_hours_after_last_confirmed_final_whistle": 29,
+      "requires_all_fixtures_complete": true,
+      "status_required": true
+    }
+  ],
+  "data": {
+    "primary": "official_fpl_api",
+    "required_endpoints": [
+      "bootstrap-static",
+      "fixtures",
+      "events",
+      "event-live"
+    ],
+    "dynamic_gameweek_resolution": true,
+    "hard_coded_fixtures_or_players": false
+  },
+  "post_format": {
+    "caption_lines": 6,
+    "hashtags": 3,
+    "hashtags_on_final_line": true,
+    "caption_and_hashtags_in_one_fenced_code_block": true,
+    "dedicated_png_per_actual_post": true,
+    "status_only_posts_have_no_graphic_or_caption": true
+  },
+  "brand_assets": {
+    "vertical": "/FPLVORTEX/Brand Assets/FPLVORTEX-Vertical-Template.png",
+    "landscape_purple": "/FPLVORTEX/Brand Assets/FPLVORTEX-Landscape-Purple-Template.png",
+    "landscape_green": "/FPLVORTEX/Brand Assets/FPLVORTEX-Landscape-Green-Template.png",
+    "preserve_original_pixels": true,
+    "placeholders_allowed": false
+  },
+  "review_video": {
+    "enabled_when_tools_available": true,
+    "resolution": "1080x1920",
+    "fps": 30,
+    "voice_language": "British English",
+    "requires_attached_mp4_and_png": true
+  },
+  "publishing": {
+    "claim_published_only_with_post_id": true,
+    "fallback_label": "READY TO POST / NOT PUBLISHED"
+  },
+  "coordination": {
+    "shared_lock_assumed": false,
+    "shared_queue_assumed": false,
+    "durable_ledger_assumed": false,
+    "event_trigger_assumed": false,
+    "new_chat_mode_assumed": false
+  },
+  "end_of_run_statuses": [
+    "GENERATED",
+    "NOT DUE",
+    "PENDING",
+    "NO VERIFIED DATA",
+    "LATE",
+    "ALREADY REVIEWED",
+    "BLOCKED"
+  ],
+  "implementation_status": "specification_only"
+}
