@@ -6,6 +6,12 @@ from pathlib import Path
 from typing import Optional
 
 from src.rendering import MasterGraphicRenderer
+from src.rendering.assets import (
+    _fpl_data,
+    resolve_club_logo,
+    resolve_player_image,
+    resolve_player_metadata,
+)
 from .models import EventType, VerificationDecision
 from .official_transfer_gate import validate_official_transfer
 from .presentation import injury_graphic_facts
@@ -35,6 +41,41 @@ def create_verified_card(
 ) -> str:
     if not decision.may_publish:
         raise RenderingAuthorizationError("cannot render an unauthorized decision")
+
+    # Live FPL VORTEX posts are restricted to facts published by the official
+    # FPL API. That API supports player availability and suspension updates;
+    # it does not establish transfer reports or manager press-conference quotes.
+    authority_ids = set(decision.authority_source_ids or decision.source_ids)
+    if authority_ids != {"official.fpl"}:
+        raise RenderingAuthorizationError(
+            "live post blocked: only official FPL API authority is permitted"
+        )
+    if decision.event_type not in {EventType.INJURY, EventType.SUSPENSION}:
+        raise RenderingAuthorizationError(
+            f"live post blocked: {decision.event_type.value} is not supported by FPL API news"
+        )
+
+    # Every published card must contain a real FPL player portrait and the
+    # current club crest resolved from the same bootstrap-static response.
+    data = _fpl_data(fpl_data)
+    if not data:
+        raise RenderingAuthorizationError("live post blocked: FPL API data unavailable")
+    facts = decision.verified_facts
+    subject = str(facts.get("subject_name") or "").strip()
+    if not subject:
+        raise RenderingAuthorizationError("live post blocked: FPL player identity missing")
+    metadata = resolve_player_metadata(subject, fpl_data=data)
+    club = str(facts.get("club_name") or metadata.get("club_name") or "").strip()
+    if not metadata or not metadata.get("club_name") or not club:
+        raise RenderingAuthorizationError("live post blocked: player/club not verified by FPL API")
+    if str(metadata["club_name"]).casefold() != club.casefold():
+        raise RenderingAuthorizationError("live post blocked: player club conflicts with FPL API")
+    portrait, portrait_source = resolve_player_image(subject, facts, fpl_data=data)
+    if portrait is None or portrait_source != "FPL API":
+        raise RenderingAuthorizationError("live post blocked: official FPL player portrait unavailable")
+    crest = resolve_club_logo(club, fpl_data=data)
+    if crest is None:
+        raise RenderingAuthorizationError("live post blocked: current FPL club crest unavailable")
 
     if decision.event_type == EventType.TRANSFER:
         validation = (
