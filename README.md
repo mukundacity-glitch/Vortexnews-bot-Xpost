@@ -230,3 +230,7 @@ only an audited reset may temporarily set
 
 See [`VERIFICATION_V2.md`](VERIFICATION_V2.md) for decision rules, migration, and
 operational details.
+
+## Task 1 — FPLVORTEX GW Reports
+
+The existing ChatGPT Scheduled Task 1 requirements are documented in [docs/TASK1_GW_REPORTS.md](docs/TASK1_GW_REPORTS.md), with a machine-readable summary in [config/task1_gw_reports.json](config/task1_gw_reports.json). These files are the specification only; they do not imply that a GitHub scheduler, report renderers, publishing integration, cross-task coordination, durable history or new-chat delivery is connected.
