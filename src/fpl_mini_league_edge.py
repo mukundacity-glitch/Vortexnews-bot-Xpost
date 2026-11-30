@@ -313,8 +313,9 @@ def create_graphic(snapshot: dict[str, Any], post: dict[str, Any], destination: 
         "FPL VORTEX identity while adapting its landscape composition cleanly to a square layout. "
         "Use premium spacing, subtle gradients, disciplined glow, strong hierarchy and mobile-first "
         "contrast; no clutter or overlap. "
-        "Leave top-left rectangle x0–304 y0–152 completely empty charcoal for an exact logo overlay. "
-        "All headline text must be below y180, player faces outside the reserved rectangle. "
+        "Keep the supplied FPL VORTEX brand mark clearly visible in a clean, uncluttered brand area. "
+        "Do not reserve an empty logo rectangle; balance the headline and player portraits around "
+        "the existing reference identity. "
         "Use the supplied real player photos as identity references; preserve facial identity and "
         "show their CURRENT clubs: " + identities + ". Do not copy outdated kits from references. "
         "Feature the portrait(s) on the right, decision and evidence on the left or lower clean cards. "
@@ -322,7 +323,8 @@ def create_graphic(snapshot: dict[str, Any], post: dict[str, Any], destination: 
         + "HEADLINE (big bold white): " + post["headline"] + "\nCENTRE DECISION: " + post["decision"]
         + "\nESSENTIAL QUALIFIER: " + post["qualifier"] + "\nSUPPORTING LINES:\n"
         + "\n".join(post["evidence"]) + "\nSMALL READABLE FOOTER: Official FPL + club news • " + date
-        + "\nNo invented crests, watermark or logo. All content inside 50px safe margins."
+        + "\nNo invented crests or extra watermark; preserve only the supplied brand identity. "
+        "All content inside 50px safe margins."
     )
     (destination / "image-prompt.txt").write_text(prompt, encoding="utf-8")
     # The exact supplied master artwork is the first image reference; real player
