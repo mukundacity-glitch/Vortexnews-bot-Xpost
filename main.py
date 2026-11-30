@@ -35,12 +35,6 @@ from src.verification import (
 )
 from src.verification.card import create_verified_card
 from src.verification.config import VerificationConfig as V2VerificationConfig
-from src.verification.press_roundup import (
-    PRESS_FEED_ID,
-    is_premier_league_press_item,
-    press_deadline_target,
-    project_roundup_story,
-)
 from src.verification.reported_transfer_gate import is_reported_transfer
 from src.verification.source_registry import SourceRegistry as V2SourceRegistry
 from src.verification.consensus import normalize_fact as _normalize_verified_fact
@@ -2123,40 +2117,6 @@ def _v2_document_item(item: dict) -> dict:
     return {key: item.get(key) for key in keys if key in item}
 
 
-def _official_premier_league_press_source(source_item: dict, runtime) -> bool:
-    """Recognize only the PremierLeague.com press-roundup source lane."""
-    if not is_premier_league_press_item(source_item):
-        return False
-    try:
-        document = runtime.documents.from_item(_v2_document_item(source_item))
-    except Exception:
-        return False
-    return (
-        document.source.verified
-        and document.source.profile_id == "official.premier_league"
-    )
-
-
-def _prepare_premier_league_press_roundup(
-    story: dict, source_item: dict, runtime
-) -> bool:
-    """Enrich and project one official PremierLeague.com roundup.
-
-    This is the only press-conference-specific preparation path. It never
-    changes the renderer: the approved renderer already consumes the four
-    roundup lists once they are carried as verified facts.
-    """
-    if not _official_premier_league_press_source(source_item, runtime):
-        return False
-    source_item.setdefault("metadata", {})["premier_league_press_roundup"] = True
-    return project_roundup_story(
-        story,
-        source_item,
-        resolve_staff=runtime.entities.resolve_staff,
-        resolve_club_key=resolve_club_key,
-    )
-
-
 def _v2_project_verified_facts(item: dict, decision: V2VerificationDecision) -> None:
     """Project only verified facts back onto the legacy card/post envelope."""
     facts = decision.verified_facts
@@ -3012,21 +2972,10 @@ async def main(post: bool = True):
 
         # ROUND-ROBIN CATEGORY SELECTION: a straight priority sort always puts
         # every injury ahead of every transfer (injuries are structurally tier-0
-        # via the official FPL feed; transfers are structurally tier-1/2 via
-        # journalists). On a busy injury day that starves transfers out of every
-        # slot even when good transfer stories are ready and waiting. Instead,
-        # group by category, rank WITHIN each category by stage/tier as before,
-        # then interleave categories round-robin so limited slots get split
-        # fairly across press-conference / injury / transfer / suspension rather
-        # than one category eating the whole run. Official press roundups are
-        # placed first so an available roundup is posted as early as possible
-        # and is not left behind the next FPL deadline.
+        # Only FPL API-supported player availability updates are eligible.
         _CATEGORY = {
-            "press_conference": "press_conference",
             "injury": "injury",
-            "transfer": "transfer", "loan": "transfer", "loan_option": "transfer",
             "suspension": "suspension",
-            "manager": "manager", "renewal": "manager", "stay": "manager",
         }
         _buckets = {}
         for s in postable:
@@ -3037,16 +2986,7 @@ async def main(post: bool = True):
                 0 if s.get("collapsed") else 1,
                 -int(s.get("stage", 1)),
             ))
-        _order = ["press_conference", "injury", "transfer", "suspension", "manager", "other"]
-        press_target = press_deadline_target(fpl)
-        if _buckets.get("press_conference"):
-            if press_target:
-                print(
-                    f"[PRESS] official roundup prioritized; next FPL deadline target "
-                    f"(30 minutes before lock) is {press_target.isoformat()}"
-                )
-            else:
-                print("[PRESS] official roundup prioritized; no future FPL deadline was returned")
+        _order = ["injury", "suspension", "other"]
         _round_robin = []
         _idx = 0
         while any(_buckets.get(c) for c in _order):
