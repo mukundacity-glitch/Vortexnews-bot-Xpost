@@ -1,4 +1,4 @@
-# Task 2 — FPLVORTEX Price Watch, Player Comparison & Projected Goals
+# Task 2 — FPLVORTEX Price Watch, Five Picks & Projected Goals
 
 This is a separate, once-daily Task 2 workflow. It does not modify Task 1 or the
 existing news bot. It is deliberately **fail-closed** and does not publish to X.
@@ -6,42 +6,54 @@ existing news bot. It is deliberately **fail-closed** and does not publish to X.
 ## What is implemented
 
 - Fetches official FPL `bootstrap-static` and `fixtures` data at runtime.
-- Resolves the active/next Gameweek dynamically.
-- Records official player prices and the official transfer/ownership fields.
+- Resolves the active/next Gameweek dynamically from the live event list.
+- Records official player prices and official transfer/ownership fields.
 - Compares current prices with the last committed official observation.
-- Keeps first-run baseline and forecast-accuracy claims honest: no prior record
-  means no historical comparison or forecast accuracy.
+- Distinguishes a genuinely missing first-run baseline from corrupt, unreadable
+  or unknown-schema history. Corrupt history blocks the run; it is never silently
+  replaced with a fresh baseline.
+- Validates state schema, player price types and timezone-aware observation
+  timestamps before saving. State writes use an atomic temporary-file replace.
 - Potential price forecasts require a named provider adapter. A URL alone is
   not treated as a validated probability feed.
-- Selects a same-position, similar-price player comparison candidate pair using
-  live official FPL bootstrap fields.
+- Selects five available player candidates from current official FPL fields,
+  with at least 180 season minutes and no more than one candidate per club.
+  Candidates are ranked using form, points per game, ep_next and total points.
+  This is a data shortlist, not a personalised squad recommendation.
 - Tries the Solio fallback endpoint and accepts only a timestamped canonical
-  fixture schema: `model_version` or `version`, `timestamp` or `updated_at`,
-  and `fixtures[]` rows containing `gameweek`, `team`, `opponent`,
-  `projected_goals`, and `clean_sheet_probability`.
+  fixture schema: `model_version` or `version`, timezone-aware
+  `timestamp` or `updated_at`, and `fixtures[]` rows containing
+  `gameweek`, `team`, `opponent`, `projected_goals`, and
+  `clean_sheet_probability`.
+- Rejects Solio timestamps more than five minutes in the future or older than
+  24 hours, invalid probability ranges, and rows outside the current/next
+  Gameweek scope when that scope is known.
 - Prints exactly four family status lines on every run and saves a JSON report.
 - Persists the official price snapshot in `data/task2_state.json` after a
-  successful scheduled run.
+  valid bootstrap and intact prior history.
 
 ## Current deliberate limitations
 
-The full requested graphics/posts are **not implemented yet**. This repository
-runtime does not currently contain the user's supplied Five FPL Picks reference,
-Projected Goals portrait reference, or the exact original logo/footer raster
-assets required for pixel-preserving rendering. The workflow therefore marks
-the relevant families BLOCKED rather than creating substitute graphics.
+The complete requested graphics and posts are **not implemented yet**. This
+repository runtime does not currently contain the user's supplied Five FPL Picks
+reference, Projected Goals portrait reference, or the exact original logo/footer
+raster assets required for pixel-preserving rendering. The workflow therefore
+reports the data status but withholds the relevant graphics rather than creating
+substitute artwork.
 
-There is no configured odds-provider adapter, trusted press-conference
-readiness feed, or authenticated publisher. The price projection feed is not
-configured. The workflow does not invent probabilities, odds, xG, clean-sheet
-probabilities, press-conference readiness, or publication IDs.
+There is no configured player-level price-projection provider, odds-provider
+adapter, trusted press-conference readiness feed, or authenticated publisher.
+The workflow does not invent probabilities, odds, xG, clean-sheet probabilities,
+press-conference readiness, or publication IDs.
 
-The Solio endpoint is accepted only if its response matches the explicit
-canonical schema above. If its live schema differs, the run reports
-NO VERIFIED DATA instead of guessing field mappings.
+The Solio endpoint is accepted only if its live response matches the explicit
+canonical schema and freshness/Gameweek checks above. If its schema differs or
+the data is stale, the run reports NO VERIFIED DATA instead of guessing fields.
 
 No Redis lock, shared queue, cross-task deduplication, event trigger, continuous
-price watcher, or separate-chat delivery is claimed.
+price watcher, or separate-chat delivery is claimed. The workflow's GitHub
+Actions concurrency group serializes Task 2 runs only; it is not a cross-task
+lock.
 
 ## Schedule
 
