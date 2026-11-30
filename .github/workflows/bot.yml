@@ -39,7 +39,9 @@ jobs:
         if: steps.window.outputs.should_run == 'true'
         uses: actions/cache@v4
         with:
-          path: data/verification.sqlite3
+          path: |
+            data/verification.sqlite3
+            data/posted_news.json
           key: verification-v2-${{ github.repository_id }}-${{ github.run_id }}
           restore-keys: |
             verification-v2-${{ github.repository_id }}-

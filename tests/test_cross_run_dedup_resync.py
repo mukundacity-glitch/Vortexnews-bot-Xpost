@@ -156,31 +156,37 @@ def test_resync_merges_source_independent_v2_duplicate_memory():
     }
 
 
-def test_resync_is_best_effort_and_never_blocks_posting_on_git_failure():
-    """No network / git unavailable / fetch rejected -- posting must
-    proceed on whatever was already loaded, not raise or block. This
-    must degrade gracefully, e.g. for local/manual runs outside the
-    workflow with no upstream configured."""
+def test_resync_fails_closed_when_git_fetch_fails():
+    """A stale local copy cannot prove another run has not posted the story."""
     local_data = _fresh_data()
-    story = main.build_story(
-        "Newcastle sign Johan Manzambi from Freiburg.", None)
+    story = main.build_story("Newcastle sign Johan Manzambi from Freiburg.", None)
     main.record_content_dedup(story, local_data)
-
+    before = json.dumps(local_data, sort_keys=True)
     failed_result = _result(
         returncode=1, stderr="fatal: could not read from remote repository"
     )
 
     with patch.object(main.subprocess, "run", return_value=failed_result):
-        resynced = main.resync_dedup_state_from_origin(local_data)
+        try:
+            main.resync_dedup_state_from_origin(local_data)
+        except main.DedupStateUnavailableError as exc:
+            assert "git fetch before posting failed" in str(exc)
+        else:
+            raise AssertionError("a failed remote refresh must block publication")
 
-    # Falls back to the data it was given -- unchanged, not wiped.
-    dup, _ = main.is_duplicate_content(story, resynced)
-    assert dup is True, "a failed fetch must fall back to existing in-memory state, not discard it"
+    assert json.dumps(local_data, sort_keys=True) == before
 
+
+def test_resync_fails_closed_when_git_is_unavailable():
+    local_data = _fresh_data()
     with patch.object(main.subprocess, "run", side_effect=OSError("git not found")):
-        resynced2 = main.resync_dedup_state_from_origin(local_data)
-    dup2, _ = main.is_duplicate_content(story, resynced2)
-    assert dup2 is True, "a missing git binary must not raise or block posting"
+        try:
+            main.resync_dedup_state_from_origin(local_data)
+        except main.DedupStateUnavailableError as exc:
+            assert "could not resync shared dedup state" in str(exc)
+        else:
+            raise AssertionError("missing git must block publication")
+
 
 
 def test_resync_does_not_mutate_worktree_and_rejects_bad_remote_json():
@@ -192,9 +198,14 @@ def test_resync_does_not_mutate_worktree_and_rejects_bad_remote_json():
         "run",
         side_effect=[_result(), _result(stdout="<<<<<<< malformed json")],
     ) as mock_run:
-        resynced = main.resync_dedup_state_from_origin(local_data)
+        try:
+            main.resync_dedup_state_from_origin(local_data)
+        except main.DedupStateUnavailableError as exc:
+            assert "remote dedup state is unreadable" in str(exc)
+        else:
+            raise AssertionError("malformed remote JSON must block publication")
 
-    assert resynced["posted_ids"] == ["keep-me"]
+    assert local_data["posted_ids"] == ["keep-me"]
     commands = [call.args[0] for call in mock_run.call_args_list]
     assert all("pull" not in command for command in commands)
     assert all("rebase" not in command for command in commands)

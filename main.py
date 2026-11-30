@@ -251,6 +251,10 @@ class StateCorruptionError(RuntimeError):
     """Mutable publication state is unavailable; live posting must stop."""
 
 
+class DedupStateUnavailableError(RuntimeError):
+    """The latest shared publication ledger could not be verified safely."""
+
+
 def load_data() -> dict:
     fresh = {"daily": {"date": "", "count": 0, "limit": DAILY_POST_LIMIT}, "stories": {}, "posted_ids": []}
     if POSTED_FILE.exists():
@@ -331,31 +335,44 @@ def resync_dedup_state_from_origin(data: dict) -> dict:
             capture_output=True, text=True, timeout=30, check=False,
         )
         if fetch.returncode != 0:
-            print(f"  [RESYNC] git fetch before posting failed (continuing with "
-                  f"in-memory state): {fetch.stderr.strip()[:200]}")
-            return data
+            raise DedupStateUnavailableError(
+                "git fetch before posting failed: " + fetch.stderr.strip()[:200]
+            )
         shown = subprocess.run(
             ["git", "show", f"FETCH_HEAD:{POSTED_FILE.as_posix()}"],
             cwd=str(Path(__file__).resolve().parent),
             capture_output=True, text=True, timeout=30, check=False,
         )
         if shown.returncode != 0:
-            print(f"  [RESYNC] could not read remote dedup state (continuing "
-                  f"with in-memory state): {shown.stderr.strip()[:200]}")
-            return data
+            raise DedupStateUnavailableError(
+                "could not read remote dedup state: " + shown.stderr.strip()[:200]
+            )
+    except DedupStateUnavailableError:
+        raise
     except Exception as exc:
-        print(f"  [RESYNC] could not resync before posting (continuing with "
-              f"in-memory state): {exc}")
-        return data
+        raise DedupStateUnavailableError(
+            f"could not resync shared dedup state: {type(exc).__name__}: {exc}"
+        ) from exc
 
     try:
         fresh = json.loads(shown.stdout)
         if not isinstance(fresh, dict):
             raise ValueError("remote dedup state is not a JSON object")
     except Exception as exc:
-        print(f"  [RESYNC] remote dedup state is unreadable "
-              f"(continuing with in-memory state): {exc}")
-        return data
+        raise DedupStateUnavailableError(
+            f"remote dedup state is unreadable: {type(exc).__name__}: {exc}"
+        ) from exc
+
+    if not isinstance(fresh.get("stories", {}), dict):
+        raise DedupStateUnavailableError("remote dedup stories field is malformed")
+    for key in (
+        "posted_ids", "posted_hashes", "posted_headlines",
+        "posted_v2_fingerprints", "posted_v2_fact_signatures",
+    ):
+        if fresh.get(key) is not None and not isinstance(fresh.get(key), list):
+            raise DedupStateUnavailableError(
+                f"remote dedup field {key!r} is malformed"
+            )
 
     # Merge rather than replace: this run's own in-memory progress this run
     # (anything staged in `data` but not yet saved/pushed) must not be lost
@@ -1810,7 +1827,11 @@ async def post_item(post_client, item, data):
     # or queued run can be posting minutes-to-hours after job start, and
     # another run may have already posted (and pushed) this exact story in
     # the meantime. See resync_dedup_state_from_origin() docstring.
-    data = resync_dedup_state_from_origin(data)
+    try:
+        data = resync_dedup_state_from_origin(data)
+    except DedupStateUnavailableError as exc:
+        # Never post against a stale or unverifiable duplicate ledger.
+        raise XBackoffError("dedup_state_unavailable", exc) from exc
 
     dup, dreason = is_duplicate_content(item, data)
     if dup:
