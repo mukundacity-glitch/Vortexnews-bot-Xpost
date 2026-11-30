@@ -1,0 +1,16 @@
+---
+description: Use Cursor's code review and CI-reliability plugins on code, tests, and workflow changes.
+alwaysApply: true
+---
+
+# Code quality and workflow reliability
+
+For every task that changes code, tests, CI/CD, build/release automation, or GitHub Actions, follow the repository's `.cursor/PLUGINS_SETUP.md` and the detailed requirements in `AGENTS.md`.
+
+When installed and available, use:
+- `cursor-team-kit` for CI diagnosis/fixes, iterative CI monitoring, evidence-based verification, smoke tests, and compiler/type checks.
+- `thermos` for security/correctness and maintainability review of the final diff.
+- `agent-compatibility` for repository startup, validation, docs, and workflow reliability changes.
+- `cli-for-agent` only for CLI development/refactoring.
+
+Inspect actual CI logs and reproduce the root cause; make the smallest safe fix; run repo-defined checks; validate workflow syntax; review the final diff; and confirm the real GitHub checks after push. Do not skip or weaken checks to manufacture a pass. If a plugin or required environment is unavailable, do the closest valid manual review and disclose the limitation. Never claim unrun checks passed or guarantee zero errors.
