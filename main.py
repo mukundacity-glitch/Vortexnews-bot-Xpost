@@ -1968,8 +1968,8 @@ def fetch_fpl_injury_news(fpl_data) -> list:
             evidence = news_text.casefold()
             medical_cues = (
                 "injur", "illness", "hamstring", "knee", "ankle", "calf",
-                "groin", "muscle", "surgery", "rehab", "recovery",
-                "fitness issue", "fitness test", "back in training",
+                "groin", "muscle", "knock", "sore", "surgery", "rehab",
+                "recovery", "fitness issue", "fitness test", "back in training",
                 "concussion", "fracture",
             )
             if not any(token in evidence for token in medical_cues):
