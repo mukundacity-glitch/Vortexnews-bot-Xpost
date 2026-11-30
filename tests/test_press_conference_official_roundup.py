@@ -42,31 +42,18 @@ TWENTY_MANAGERS = [
 ]
 
 
-def test_official_premier_league_press_feed_is_configured():
+def test_press_roundup_feed_is_not_enabled_in_fpl_only_mode():
     feeds = FeedRegistry.load("config/feeds.json")
-    press = next(feed for feed in feeds.feeds if feed.id == "google.premier_league.press_conference")
-    query = parse_qs(urlparse(press.url).query)["q"][0]
-    assert query.startswith("site:premierleague.com/en/news (")
-    assert '"press conference"' in query
-    assert query.endswith(") when:2d")
-    assert press.source_hint == PREMIER_LEAGUE_SOURCE_ID
+    assert feeds.feeds == ()
+    assert feeds.social_feeds == ()
+    assert feeds.official_discovery.get("enabled") is False
 
 
-def test_all_official_premier_league_searches_group_terms_and_limit_lookback():
-    feeds = FeedRegistry.load("config/feeds.json")
-    official = {
-        feed.id: parse_qs(urlparse(feed.url).query)["q"][0]
-        for feed in feeds.feeds
-        if feed.id.startswith("google.premier_league.")
-    }
-    assert set(official) == {
-        "google.premier_league.transfers",
-        "google.premier_league.availability",
-        "google.premier_league.press_conference",
-    }
-    for query in official.values():
-        assert query.startswith("site:premierleague.com/en/news (")
-        assert query.endswith(") when:2d")
+def test_no_google_or_external_news_searches_are_configured():
+    raw = __import__("json").loads(open("config/feeds.json", encoding="utf-8").read())
+    assert raw["feeds"] == []
+    assert raw["social_feeds"] == []
+    assert raw["official_discovery"]["enabled"] is False
 
 
 def test_official_roundup_extracts_all_sections_for_existing_graphic_fields():
