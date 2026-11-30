@@ -1,14 +1,9 @@
 name: 01 - Official FPL Availability Bot
 
-# Near real-time official FPL player availability monitor.
-# GitHub scheduling is best-effort; Python owns freshness, deduplication and
-# posting limits. Only verified FPL API injury/suspension news can be posted.
+# Automation is intentionally parked while the owner defines separate post schedules.
+# Keep this workflow file and its existing job structure for safe future reactivation.
 on:
-  schedule:
-    - cron: "*/20 * * * *"
   workflow_dispatch: {}
-  push:
-    branches: [main]
 permissions:
   contents: write
   actions: write  # required for the cache-pruning step (gh cache delete)
@@ -18,7 +13,8 @@ concurrency:
   cancel-in-progress: false
 jobs:
   run-bot:
-    if: ${{ vars.BOT_PAUSED != 'true' }}
+    # Deliberately disabled: no content discovery, generation, or X publishing.
+    if: ${{ false }}
     runs-on: ubuntu-latest
 
     env:
