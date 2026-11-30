@@ -49,6 +49,17 @@ from .source_registry import SourceRegistry
 FOTMOB_CONTRACT_AUTHORITY_KIND = "structured_fotmob_contract_extension"
 
 
+def _is_fpl_api_claim(claim: Any) -> bool:
+    """Only bootstrap-static records may enrich the live FPL-only decision."""
+    document = getattr(claim, "document", None)
+    metadata = getattr(document, "metadata", {}) or {}
+    return (
+        getattr(claim, "source_id", None) == "official.fpl"
+        and metadata.get("structured_official") is True
+        and metadata.get("structured_source") == "FPL_BOOTSTRAP"
+    )
+
+
 class VerificationEngine:
     def __init__(
         self,
@@ -102,6 +113,9 @@ class VerificationEngine:
             historical = self.repository.claims_for_family(
                 provisional_family, observed_since=since
             )
+            # Legacy verification history may contain RSS, social, club-site or
+            # other non-FPL claims. They must never enrich an API-only live post.
+            historical = [claim for claim in historical if _is_fpl_api_claim(claim)]
             merged = {claim.id: claim for claim in [*historical, *claims]}
             claims = list(merged.values())
             event_claims = [c for c in claims if c.event_type == event]
