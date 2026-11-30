@@ -188,7 +188,7 @@ def test_injury_template_exact_for_unknown_return():
         "Arsenal | Knee injury – Unknown return date\n"
         "Status: OUT\n"
         "\n"
-        "Monitor for more news if you own him.\n"
+        "Check your FPL squad before the deadline.\n"
         "#FPL #FPLInjuryNews #Arsenal"
     )
 
@@ -224,7 +224,7 @@ def test_press_template_exact():
         "Arsenal | The squad is ready for the season\n"
         "Status: CONFIRMED\n"
         "\n"
-        "Use the update when planning your next FPL move.\n"
+        "Factor this into your next FPL deadline decision.\n"
         "#FPL #FPLTeamNews #Arsenal"
     )
 
