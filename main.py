@@ -1,4 +1,3 @@
-import feedparser
 import os
 import re
 import json
@@ -8,8 +7,6 @@ import random
 import argparse
 import asyncio
 import subprocess
-import urllib.parse
-import urllib.request
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from collections import Counter
@@ -28,7 +25,7 @@ from src.parser import extract_story_fallback, detect_historical, passes_safety_
 from src.entity_guard import is_postable_player, is_staff_subject, staff_role_of, staff_action_of
 from src import confidence as _conf
 from src import direction as _direction
-from src.verifier import cross_verify, reset_x_search_health, x_search_health
+from src.verifier import reset_x_search_health, x_search_health
 from src.rejection_log import log_rejection
 from src.x_delivery import UnconfirmedPostError, create_tweet_confirmed
 from src.verification import (
@@ -38,8 +35,6 @@ from src.verification import (
 )
 from src.verification.card import create_verified_card
 from src.verification.config import VerificationConfig as V2VerificationConfig
-from src.verification.ingestion import fetch_configured_news
-from src.verification.enrichment import enrich_official_item
 from src.verification.press_roundup import (
     PRESS_FEED_ID,
     is_premier_league_press_item,
@@ -80,7 +75,6 @@ X_CT0_TOKEN = (os.getenv("X_CT0_TOKEN") or "").strip()
 # secrets still win when provided.
 X_POST_AUTH_TOKEN = (os.getenv("X_POST_AUTH_TOKEN") or X_AUTH_TOKEN or "").strip()
 X_POST_CT0_TOKEN = (os.getenv("X_POST_CT0_TOKEN") or X_CT0_TOKEN or "").strip()
-FOOTBALL_API_KEY = os.getenv("FOOTBALL_API_KEY")
 
 # Set once by main(); post_item uses the same verified decision ledger that
 # authorized the draft. A missing runtime always blocks live publication.
@@ -1960,57 +1954,6 @@ def settle_time_ok(story: dict) -> bool:
         return True
     return _age_minutes(story.get("first_seen")) >= MIN_CONFIRM_SETTLE_MINUTES
 
-# List of (source_name, url) tuples — list not dict so we can have multiple
-# entries sharing the same source_name (e.g. two premierleague search feeds).
-RSS_FEEDS = [
-    # ── TIER 1: Official Premier League announcements ─────────────────────
-    # Site-scoped Google News captures official signing announcements on
-    # premierleague.com. Key → "premierleague" ∈ OFFICIAL_ACCOUNTS
-    # → official_source (+15 bonus, always AUTO_POST).
-    ("premierleague", (
-        "https://news.google.com/rss/search?q=site%3Apremierleague.com"
-        "+transfer+OR+signs+OR+joined&hl=en-GB&gl=GB&ceid=GB:en"
-    )),
-    ("premierleague", (
-        "https://news.google.com/rss/search?q=site%3Apremierleague.com"
-        "+injur+OR+suspended+OR+ruled+out&hl=en-GB&gl=GB&ceid=GB:en"
-    )),
-
-    # ── TIER 2: Elite journalists monitored via Google News ───────────────
-    ("FabrizioRomano", (
-        "https://news.google.com/rss/search?q=%22Fabrizio+Romano%22"
-        "+football+transfer&hl=en-GB&gl=GB&ceid=GB:en"
-    )),
-    ("David_Ornstein", (
-        "https://news.google.com/rss/search?q=%22David+Ornstein%22"
-        "+football+transfer&hl=en-GB&gl=GB&ceid=GB:en"
-    )),
-    ("BenDinnery", (
-        "https://news.google.com/rss/search?q=%22Ben+Dinnery%22"
-        "+injur+OR+fitness+OR+ruled+out&hl=en-GB&gl=GB&ceid=GB:en"
-    )),
-
-    # ── TIER 3: Trusted media ─────────────────────────────────────────────
-    ("BBC_Sport",      "https://feeds.bbci.co.uk/sport/football/premier-league/rss.xml"),
-    ("BBC_Sport",      "https://feeds.bbci.co.uk/sport/football/rss.xml"),
-    ("Transfermarkt",  "https://www.transfermarkt.com/rss/news"),
-    ("SkySports",      "https://www.skysports.com/rss/12040"),
-    ("guardian_sport", "https://www.theguardian.com/football/transfers/rss"),
-    ("espn",           "https://www.espn.com/espn/rss/soccer/news"),
-    ("rootwire", (
-        "https://news.google.com/rss/search?q=site%3Arootwiresoccer.com"
-        "+premier+league&hl=en-GB&gl=GB&ceid=GB:en"
-    )),
-]
-
-# Bluesky handles to poll via the public AT Protocol API (no auth required).
-# Each entry is (handle, source_name) where source_name normalises to a handle
-# in ELITE_TRUSTED so classify_post() passes the injury check.
-_BLUESKY_HANDLES = [
-    ("premierinjuries.bsky.social", "premierinjuries"),
-    ("bendinnery.bsky.social", "bendinnery"),
-]
-
 def fetch_fpl_injury_news(fpl_data) -> list:
     """Generate structured injury/suspension items directly from the official FPL API."""
     if not fpl_data:
@@ -2097,50 +2040,6 @@ def fetch_fpl_injury_news(fpl_data) -> list:
     return out
 
 
-def fetch_bluesky_posts() -> list:
-    """Fetch recent posts from Bluesky injury/transfer accounts (public AT Protocol API)."""
-    out = []
-    for handle, source_name in _BLUESKY_HANDLES:
-        try:
-            url = (
-                "https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed"
-                f"?actor={urllib.parse.quote(handle)}&limit=30&filter=posts_no_replies"
-            )
-            req = urllib.request.Request(url, headers={"User-Agent": "FPLVortexBot/1.0"})
-            with urllib.request.urlopen(req, timeout=10) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-            feed_items = (data.get("feed") or [])[:30]
-            for item in feed_items:
-                post = item.get("post", {})
-                record = post.get("record", {})
-                text = (record.get("text") or "").strip()
-                if not text:
-                    continue
-                created_at = record.get("createdAt") or post.get("indexedAt")
-                uri = post.get("uri", "") or text
-                tid = "bsky_" + hashlib.md5(uri.encode()).hexdigest()[:15]
-                # Convert the AT-URI (at://did/app.bsky.feed.post/rkey) into a
-                # real clickable bsky.app post link, best-effort.
-                source_url = None
-                _m = re.match(r"at://([^/]+)/[^/]+/([^/]+)$", post.get("uri", ""))
-                if _m:
-                    source_url = f"https://bsky.app/profile/{_m.group(1)}/post/{_m.group(2)}"
-                out.append({
-                    "id": tid, "text": text, "media_url": None,
-                    "created_at": created_at, "username": source_name,
-                    "source_url": source_url,
-                })
-            print(f"  [BLUESKY] @{handle}: {len(feed_items)} post(s) fetched.")
-        except Exception as e:
-            print(f"  [BLUESKY] @{handle}: {e}")
-    return out
-
-
-def clean_html(raw_html):
-    """Strips HTML tags from RSS summaries."""
-    cleanr = re.compile('<.*?>')
-    return re.sub(cleanr, ' ', raw_html).strip()
-
 def _parse_rss_date(raw):
     """Parse a date string in RFC 2822 (RSS) or ISO 8601 (FPL API, Bluesky) format."""
     if not raw: return None
@@ -2170,51 +2069,7 @@ def tweet_too_old(created_at, max_days=MAX_TWEET_AGE_DAYS, unknown_is_old=True):
 # Alias mapping so both function name variations work cleanly across your script
 item_too_old = tweet_too_old
 
-async def fetch_rss_news():
-    """Fetch RSS feeds and Bluesky posts; returns a unified list of items."""
-    out = []
-    seen_ids: set = set()
-    for source_name, url in RSS_FEEDS:
-        try:
-            feed = feedparser.parse(url)
-            for entry in feed.entries[:20]:
-                link = (entry.get("link") or entry.get("id")
-                        or (entry.get("title", "") + str(entry.get("published", ""))))
-                tid = hashlib.md5(link.encode("utf-8")).hexdigest()[:15]
-                if tid in seen_ids:
-                    continue
-                seen_ids.add(tid)
-                summary = clean_html(entry.get("summary", ""))
-                text = f"{entry.title}. {summary}"
-                media_url = None
-                if "media_content" in entry and entry.media_content:
-                    media_url = entry.media_content[0].get("url")
-                created_at = entry.get("published", None)
-                # Only a REAL link counts as a source URL — `link` falls back to a
-                # title+date string above when the feed entry has none, and that
-                # fallback must never be posted as if it were a clickable source.
-                source_url = link if link.startswith("http") else None
-                if text:
-                    out.append({
-                        "id": tid,
-                        "text": text,
-                        "media_url": media_url,
-                        "created_at": created_at,
-                        "username": source_name,
-                        "source_url": source_url,
-                    })
-        except Exception as e:
-            print(f"  [READ] {source_name} feed error: {e}")
-
-    for item in fetch_bluesky_posts():
-        if item["id"] not in seen_ids:
-            seen_ids.add(item["id"])
-            out.append(item)
-
-    return out
-
-
-# ── VERIFICATION ENGINE V2 LIVE PIPELINE ─────────────────────────────────
+async # ── VERIFICATION ENGINE V2 LIVE PIPELINE ─────────────────────────────────
 def _v2_refine_candidate_hint(story: dict, source_item: dict, runtime) -> None:
     """Replace the legacy default only when V2 finds a grounded event predicate."""
     try:
