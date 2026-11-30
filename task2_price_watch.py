@@ -94,8 +94,8 @@ def load_state() -> tuple[dict, str | None]:
         return {}, "Saved Task 2 history has an unknown or missing schema_version; refusing an implicit reset."
     snapshot = data.get("price_snapshot")
     observed_at = parse_aware_datetime(data.get("price_snapshot_observed_at"))
-    if not isinstance(snapshot, dict) or observed_at is None:
-        return {}, "Saved Task 2 history is missing a valid price snapshot or timezone-aware observation timestamp."
+    if not isinstance(snapshot, dict) or not snapshot or observed_at is None:
+        return {}, "Saved Task 2 history is missing a non-empty price snapshot or timezone-aware observation timestamp."
     for player_id, row in snapshot.items():
         if not isinstance(player_id, str) or not isinstance(row, dict):
             return {}, "Saved Task 2 price snapshot contains an invalid player record."
@@ -108,8 +108,8 @@ def save_state(state: dict) -> None:
     """Atomically replace the state file after validating its top-level shape."""
     if state.get("schema_version") != STATE_SCHEMA_VERSION:
         raise ValueError("Refusing to save Task 2 state with an unsupported schema version.")
-    if not isinstance(state.get("price_snapshot"), dict):
-        raise ValueError("Refusing to save Task 2 state without a price snapshot.")
+    if not isinstance(state.get("price_snapshot"), dict) or not state["price_snapshot"]:
+        raise ValueError("Refusing to save Task 2 state without a non-empty price snapshot.")
     if parse_aware_datetime(state.get("price_snapshot_observed_at")) is None:
         raise ValueError("Refusing to save Task 2 state without a timezone-aware observation timestamp.")
     STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
@@ -336,8 +336,12 @@ def run() -> dict:
 
     if state_error:
         report = blocked_report(observed_at, state_error)
-    elif not isinstance(bootstrap, dict) or not isinstance(bootstrap.get("elements"), list) or not bootstrap.get("elements"):
-        reason = boot_error or "Official FPL bootstrap payload is missing its player list or returned an empty player list."
+    elif not isinstance(bootstrap, dict) or not isinstance(bootstrap.get("elements"), list) or not bootstrap.get("elements") or not any(
+            isinstance(player, dict) and player.get("id") is not None
+            and type(player.get("now_cost")) is int and player["now_cost"] > 0
+            for player in bootstrap["elements"]
+        ):
+        reason = boot_error or "Official FPL bootstrap payload is missing a usable player list or returned no valid player prices."
         report = blocked_report(observed_at, reason)
     else:
         elements = bootstrap["elements"]
