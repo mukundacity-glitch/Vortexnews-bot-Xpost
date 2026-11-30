@@ -139,7 +139,7 @@ def test_live_card_rejects_event_types_not_supported_by_fpl_news(tmp_path):
         verified_facts={"subject_name": "Example Player", "club_name": "Arsenal"},
     )
     try:
-        create_verified_card(decision, None, tmp_path / "blocked.png")
+        create_verified_card(decision, None, tmp_path / "blocked.png", require_fpl_visuals=True)
     except RenderingAuthorizationError as exc:
         assert "not supported by FPL API news" in str(exc)
     else:
