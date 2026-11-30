@@ -118,8 +118,8 @@ def price_families(elements: list[dict], state: dict, observed_at: str) -> tuple
         )
     elif confirmed:
         confirmed_status = status(
-            "B) Confirmed Price Changes / accuracy", "GENERATED",
-            f"{len(confirmed)} official FPL price change(s) verified against the saved observation. Forecast accuracy remains unavailable without a timestamped prior forecast.",
+            "B) Confirmed Price Changes / accuracy", "BLOCKED",
+            f"{len(confirmed)} official FPL price change(s) verified against the saved observation, but no post-specific branded graphic can be rendered until the approved brand assets and renderer are available. Forecast accuracy remains unavailable without a timestamped prior forecast.",
         )
     else:
         confirmed_status = status(
