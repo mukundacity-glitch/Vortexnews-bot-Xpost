@@ -2262,11 +2262,7 @@ def _v2_collection_priority(item: dict, runtime) -> tuple:
 
 
 async def scrape(data, fpl=None, verification_runtime=None):
-    """V2 candidate discovery → grounded claims → fail-closed decisions.
-
-    Legacy regex output is a hint only. No legacy score/classification can place
-    an item in the returned live queue.
-    """
+    """Build publishable stories exclusively from official FPL API news fields."""
     runtime = verification_runtime
     if runtime is None:
         print("  [V2] verification runtime unavailable — fail closed, no candidates")
@@ -2274,28 +2270,19 @@ async def scrape(data, fpl=None, verification_runtime=None):
             "fail_ratio": 1.0,
             "at": datetime.now(timezone.utc).isoformat(),
             "reason": "verification_runtime_unavailable",
+            "source_policy": "official_fpl_api_only",
         }
         save_data(data)
         return []
+
     if fpl is None:
         fpl = fetch_fpl_data()
 
-    # FPL VORTEX news policy: the official FPL bootstrap API is the
-    # only permitted news source. Do not call RSS, Google News, club discovery,
-    # FotMob or social-feed collectors from this publishing path.
+    # No RSS, Google News, club sites, third-party sports feeds, social posts,
+    # X searches or external article enrichment are used in this pipeline.
     fpl_items = fetch_fpl_injury_news(fpl)
-    rss_items = []
-    health = {
-        "feeds_total": 1,
-        "feeds_succeeded": 1 if fpl is not None else 0,
-        "feeds_failed": 0 if fpl is not None else 1,
-        "fail_ratio": 0.0 if fpl is not None else 1.0,
-        "fotmob_items": 0,
-        "fotmob_items_within_48h": 0,
-        "failures": [] if fpl is not None else [{"feed_id": "official.fpl.bootstrap", "error": "FPL API/cache unavailable"}],
-        "at": datetime.now(timezone.utc).isoformat(),
-        "source_policy": "official_fpl_api_only",
-    }
+    now = datetime.now(timezone.utc).isoformat()
+    items = []
     for item in fpl_items:
         item.update({
             "title": item.get("text", ""),
@@ -2308,149 +2295,74 @@ async def scrape(data, fpl=None, verification_runtime=None):
             "configured_direct_feed": True,
             "declared_sport": "football",
             "feed_id": "official.fpl.bootstrap",
-            "fetched_at": datetime.now(timezone.utc).isoformat(),
-            "metadata": {"structured_official": True, "competition_id": "competition:premier-league"},
+            "fetched_at": now,
+            "metadata": {
+                "structured_official": True,
+                "competition_id": "competition:premier-league",
+                "structured_source": "FPL_BOOTSTRAP",
+            },
         })
-    items = rss_items + fpl_items
+        items.append(item)
+
+    health = {
+        "feeds_total": 1,
+        "feeds_succeeded": 1 if fpl is not None else 0,
+        "feeds_failed": 0 if fpl is not None else 1,
+        "fail_ratio": 0.0 if fpl is not None else 1.0,
+        "failures": [] if fpl is not None else [{
+            "feed_id": "official.fpl.bootstrap",
+            "error": "FPL API/cache unavailable",
+        }],
+        "at": now,
+        "source_policy": "official_fpl_api_only",
+    }
     data["last_read_health"] = health
-    print(
-        f"  [V2-READ] {len(fpl_items)} official FPL API items; "
-        f"FotMob fresh={health.get('fotmob_items_within_48h', 0)}/"
-        f"{health.get('fotmob_items', 0)}; "
-        f"{health['feeds_failed']}/{health['feeds_total']} feeds failed"
-    )
+    print(f"  [FPL-READ] {len(items)} official FPL API news item(s).")
 
     groups = {}
     max_age_hours = runtime.config.threshold("max_publication_age_hours")
-    collection_config = runtime.config.collection_config
-    official_enrichment_budget = int(collection_config["official_enrichment_budget"])
-    fotmob_pipeline_stats = {"seen": 0, "grouped": 0, "posted_id_skip": 0, "age_skip": 0}
     outcomes = Counter()
     decisions = Counter()
     failed_gates = Counter()
     ready_sources = Counter()
-    enrichment_candidates = []
-    for item in items:
-        if item["id"] in data.get("posted_ids", []) or "_fpl_pre_built" in item or "_legacy_story" in item:
-            continue
-        created = _parse_rss_date(item.get("created_at"))
-        if created is None or (datetime.now(timezone.utc) - created).total_seconds() > max_age_hours * 3600:
-            continue
-        if str(item.get("feed_id") or "") == PRESS_FEED_ID:
-            continue  # The dedicated roundup enrichment is handled below.
-        try:
-            probe = runtime.documents.from_item(_v2_document_item(item))
-            profile = runtime.sources.get(probe.source.profile_id)
-            if profile and profile.is_official and probe.source.verified:
-                enrichment_candidates.append(item)
-        except Exception:
-            continue
-    enrichment_ids = {
-        item["id"] for item in sorted(
-            enrichment_candidates, key=lambda item: _v2_collection_priority(item, runtime)
-        )[:max(0, official_enrichment_budget)]
-    }
-    collection_priorities = {}
-    for raw_source_item in items:
-        source_item = raw_source_item
+
+    for source_item in items:
         item_id = source_item["id"]
-        is_fotmob_item = bool(
-            source_item.get("metadata", {}).get("structured_fotmob_transfer") is True
-        )
-        if is_fotmob_item:
-            fotmob_pipeline_stats["seen"] += 1
         if item_id in data.get("posted_ids", []):
             outcomes["already_posted_item"] += 1
-            if is_fotmob_item:
-                fotmob_pipeline_stats["posted_id_skip"] += 1
             continue
+
         created = _parse_rss_date(source_item.get("created_at"))
         if created is None:
             outcomes["unknown_publication_time"] += 1
-            print(f"   [V2-SKIP] unknown publication time: {source_item.get('title', '')[:80]!r}")
-            if is_fotmob_item:
-                fotmob_pipeline_stats["age_skip"] += 1
             continue
         if (datetime.now(timezone.utc) - created).total_seconds() > max_age_hours * 3600:
             outcomes["stale_item"] += 1
-            if is_fotmob_item:
-                fotmob_pipeline_stats["age_skip"] += 1
             continue
 
-        if "_fpl_pre_built" in source_item:
-            story = dict(source_item["_fpl_pre_built"])
-        elif "_legacy_story" in source_item:
-            # Structured discovery sources (e.g. FotMob transfer table) provide
-            # a parser hint only. V2 still re-extracts and verifies every fact;
-            # this just prevents the regex fallback from losing from/to clubs.
-            story = dict(source_item["_legacy_story"])
-        else:
-            story = build_story(source_item.get("text", ""), fpl)
-            # The dedicated PremierLeague.com press feed is always enriched;
-            # it must carry the full article body so the combined roundup can
-            # include every manager section instead of only the RSS headline.
-            is_press_feed = str(source_item.get("feed_id") or "") == PRESS_FEED_ID
-            if is_press_feed or item_id in enrichment_ids:
-                try:
-                    probe = runtime.documents.from_item(_v2_document_item(source_item))
-                    profile = runtime.sources.get(probe.source.profile_id)
-                    if profile and profile.is_official and probe.source.verified:
-                        source_item = enrich_official_item(source_item, runtime)
-                        outcomes["official_enriched" if source_item.get("full_text") else "official_enrichment_unavailable"] += 1
-                        if not is_press_feed:
-                            official_enrichment_budget -= 1
-                except Exception:
-                    pass
-        is_press_feed = str(source_item.get("feed_id") or "") == PRESS_FEED_ID
-        if is_press_feed:
-            # The feed itself is scoped to the official press-roundup query;
-            # the full article body below still has to supply the speaker and
-            # quoted facts before the claim can publish.
-            story["event"] = "press_conference"
+        # Only structured records generated from elements[].news are accepted.
+        story = source_item.get("_fpl_pre_built")
+        if not isinstance(story, dict) or not story.get("player"):
+            outcomes["invalid_fpl_record"] += 1
+            continue
+        story = dict(story)
         _v2_refine_candidate_hint(story, source_item, runtime)
-
-        # Press roundups use one PremierLeague.com article as the sole source.
-        # If the normal enrichment budget was used by earlier items, force this
-        # official press article to fetch its body before parsing the roundup.
-        if (
-            story.get("event") == "press_conference"
-            and _official_premier_league_press_source(source_item, runtime)
-            and not source_item.get("full_text")
-        ):
-            source_item = enrich_official_item(source_item, runtime)
-            _v2_refine_candidate_hint(story, source_item, runtime)
-        if (
-            story.get("event") == "press_conference"
-            and _official_premier_league_press_source(source_item, runtime)
-        ):
-            if not _prepare_premier_league_press_roundup(story, source_item, runtime):
-                print("  [PRESS] official PremierLeague.com article had no parseable roundup — fail closed")
-                continue
-        story["media_url"] = source_item.get("media_url")
+        story["media_url"] = None
         story["created_at"] = source_item.get("created_at")
-        story["source_url"] = source_item.get("source_url")
+        story["source_url"] = source_item["source_url"]
+
         observation = {
             "document": _v2_document_item(source_item),
             "legacy_story": dict(story),
         }
         key = _v2_group_key(story, item_id)
         group = groups.setdefault(key, {
-            "observations": [], "representative": story,
+            "observations": [],
+            "representative": story,
             "legacy_sources": [],
         })
         group["observations"].append(observation)
-        group["legacy_sources"].append(source_item.get("username") or "unknown")
-        priority = _v2_collection_priority(source_item, runtime)
-        collection_priorities[key] = min(collection_priorities.get(key, priority), priority)
-        if is_fotmob_item:
-            fotmob_pipeline_stats["grouped"] += 1
-
-    print(f"  [FOTMOB-PIPELINE] {fotmob_pipeline_stats}")
-
-    # FPL-only policy: no X search, RSS, social, press-feed or third-party
-    # enrichment is permitted. Each candidate is verified against the official
-    # FPL API record that produced it.
-    outcomes["cross_verified_groups"] = 0
+        group["legacy_sources"].append("official.fpl")
 
     ready = []
     pending_v2 = data.setdefault("pending_v2", {})
@@ -2461,17 +2373,12 @@ async def scrape(data, fpl=None, verification_runtime=None):
             print(f"  [V2-ERROR] {key}: {exc} — fail closed")
             outcomes["verification_error"] += 1
             continue
+
         decisions[f"{decision.decision.value}:{decision.event_type.value}"] += 1
-        failed_gates.update(g.name for g in decision.gates if g.state.value == "FAIL")
+        failed_gates.update(
+            gate.name for gate in decision.gates if gate.state.value == "FAIL"
+        )
         _v2_log_decision(decision)
-        if group["representative"].get("_structured_fotmob_transfer"):
-            print(
-                f"  [FOTMOB-DECISION] player={group['representative'].get('player')!r} "
-                f"decision={decision.decision.value} status={decision.status.value} "
-                f"authority={decision.authority_kind} "
-                f"authority_sources={decision.authority_source_ids} "
-                f"reasons={decision.reasons[:3]}"
-            )
         pending_v2[decision.story_id] = {
             "decision": decision.decision.value,
             "event": decision.event_type.value,
@@ -2481,35 +2388,40 @@ async def scrape(data, fpl=None, verification_runtime=None):
         }
         if not decision.may_publish:
             continue
+
         item = dict(group["representative"])
         _v2_project_verified_facts(item, decision)
-        duplicate, duplicate_reason = is_duplicate_content(item, data)
+        duplicate, reason = is_duplicate_content(item, data)
         if duplicate:
-            outcomes["legacy_duplicate"] += 1
-            print(f"  [V2-DUPLICATE-LEGACY] {item.get('player')!r}: {duplicate_reason}")
+            outcomes["duplicate_suppressed"] += 1
+            print(f"  [FPL-DUPLICATE] {item.get('player')!r}: {reason}")
             continue
+
         pending_v2.pop(decision.story_id, None)
         ready.append(item)
         ready_sources.update(decision.authority_source_ids)
 
-    # Keep the compact compatibility snapshot bounded; full evidence lives in SQLite.
     if len(pending_v2) > 500:
-        oldest = sorted(pending_v2, key=lambda k: pending_v2[k].get("last_seen", ""))
+        oldest = sorted(pending_v2, key=lambda key: pending_v2[key].get("last_seen", ""))
         for key in oldest[:-500]:
             pending_v2.pop(key, None)
+
     health["pipeline"] = {
         "items_read": len(items),
-        "items_by_feed": dict(Counter(item.get("feed_id") or "unknown" for item in items)),
-        "items_by_source": dict(Counter(item.get("source_id") or item.get("username") or "unknown" for item in items)),
+        "items_by_feed": {"official.fpl.bootstrap": len(items)} if items else {},
+        "items_by_source": {"official.fpl": len(items)} if items else {},
         "outcomes": dict(outcomes),
         "groups_verified": sum(decisions.values()),
         "decisions": dict(decisions),
         "failed_gates": dict(failed_gates),
         "ready_count": len(ready),
         "ready_authority_sources": dict(ready_sources),
-        "fotmob": fotmob_pipeline_stats,
+        "source_policy": "official_fpl_api_only",
     }
-    print(f"  [V2-PIPELINE] read={len(items)} groups={sum(decisions.values())} ready={len(ready)} outcomes={dict(outcomes)} decisions={dict(decisions)}")
+    print(
+        f"  [FPL-PIPELINE] read={len(items)} verified={sum(decisions.values())} "
+        f"ready={len(ready)} outcomes={dict(outcomes)} decisions={dict(decisions)}"
+    )
     save_data(data)
     return ready
 
