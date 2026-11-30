@@ -1961,10 +1961,10 @@ def fetch_fpl_injury_news(fpl_data) -> list:
         news_text = (el.get("news") or "").strip()
         if status not in status_to_stage or not news_text:
             continue
-        # FPL statuses "u" (unavailable) and "n" (not in squad) do not
-        # automatically mean injury. Accept them only when the API news itself
-        # contains an explicit medical/fitness cue; otherwise do not guess.
-        if status in {"u", "n"}:
+        # FPL statuses "d" (doubtful), "u" (unavailable) and "n" (not in
+        # squad) do not automatically establish an injury. Require an explicit
+        # medical/fitness cue in the API news rather than guessing.
+        if status in {"d", "u", "n"}:
             evidence = news_text.casefold()
             medical_cues = (
                 "injur", "illness", "hamstring", "knee", "ankle", "calf",
