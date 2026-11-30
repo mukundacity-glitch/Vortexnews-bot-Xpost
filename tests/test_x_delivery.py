@@ -220,6 +220,9 @@ def test_posting_run_never_consumes_failed_stories(publication, monkeypatch, tmp
     monkeypatch.setattr(main, "X_POST_AUTH_TOKEN", "test-only")
     monkeypatch.setattr(main, "X_POST_CT0_TOKEN", "test-only")
     monkeypatch.setattr(main, "ENABLE_AUTOPOST", True)
+    # This test exercises X delivery mechanics; category eligibility is covered
+    # separately and the fixture intentionally predates the FPL-only policy.
+    monkeypatch.setattr(main, "_live_event_allowed", lambda _item: True)
     rollout = runtime.config.rollout_config
     monkeypatch.setenv(rollout["live_environment_variable"], rollout["live_required_value"])
     monkeypatch.setattr(main.asyncio, "sleep", AsyncMock())

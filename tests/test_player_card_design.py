@@ -105,22 +105,19 @@ def test_identity_only_lane_can_use_fpl_portrait(monkeypatch):
     assert any("/photos/players/" in url for url in calls)
 
 
-def test_reliable_provider_precedes_wikipedia_in_identity_only_lane(monkeypatch):
-    expected = _portrait((40, 80, 220))
+def test_missing_fpl_portrait_never_uses_third_party_player_image(monkeypatch):
     calls: list[str] = []
-
     monkeypatch.setattr(assets, "_fpl_data", lambda _value: None)
 
     def download(url, _cache):
         calls.append(url)
-        return expected if "fotmob.com" in url else None
+        return None
 
     monkeypatch.setattr(assets, "_download_image", download)
     monkeypatch.setattr(
-        assets,
-        "_wikipedia_image",
+        assets, "_wikipedia_image",
         lambda *_args, **_kwargs: (_ for _ in ()).throw(
-            AssertionError("Wikipedia must not be requested when FotMob image is available")
+            AssertionError("third-party image source must not be used")
         ),
     )
 
@@ -128,9 +125,9 @@ def test_reliable_provider_precedes_wikipedia_in_identity_only_lane(monkeypatch)
         "Truth Player", {"provider_player_id": "9988"}, fpl_data=None,
     )
 
-    assert image is expected
-    assert source == "FotMob"
-    assert any("fotmob.com" in url for url in calls)
+    assert image is None
+    assert source == ""
+    assert not any("fotmob.com" in url or "wikipedia.org" in url for url in calls)
 
 
 def test_verified_team_shirt_is_the_final_image_fallback(monkeypatch):

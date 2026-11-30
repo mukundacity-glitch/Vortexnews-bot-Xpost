@@ -72,18 +72,11 @@ def _transfer_story():
     }
 
 
-def test_direct_fotmob_feed_replaces_the_duplicate_breaking_query():
-    feeds = FeedRegistry.load().feeds
-    direct = [feed for feed in feeds if feed.id == "fotmob.premier_league.topnews"]
-
-    assert len(direct) == 1
-    assert direct[0].url == "https://www.fotmob.com/topnews/feed?format=rss"
-    assert direct[0].transport == "DIRECT_RSS"
-    assert direct[0].source_hint == "media.fotmob"
-    assert not any(
-        feed.id == "google.fotmob.premier_league.breaking_topics"
-        for feed in feeds
-    )
+def test_non_fpl_feeds_are_disabled():
+    config = FeedRegistry.load()
+    assert config.feeds == ()
+    assert config.social_feeds == ()
+    assert config.official_discovery.get("enabled") is False
 
 
 def test_same_unstructured_completion_from_other_media_stays_pending(runtime):
