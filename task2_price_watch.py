@@ -1,14 +1,14 @@
-"""Task 2: fail-closed FPL price watch, player comparison and fixture projections.
+"""Task 2: fail-closed FPL price watch, five-player shortlist and fixture projections.
 
-This module intentionally separates verified official FPL facts from third-party
-forecasts. It never publishes. Missing provider schemas/assets produce explicit
-status lines instead of fabricated graphics or figures.
+Official FPL facts are kept separate from third-party forecasts. This module
+never publishes. Corrupt history, stale model data and missing integrations
+produce explicit statuses instead of silently resetting or inventing data.
 """
 from __future__ import annotations
 
 import json
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -20,11 +20,25 @@ SOLIO_URL = "https://fpl.solioanalytics.com/api/data/latest.json"
 STATE_PATH = Path(os.getenv("TASK2_STATE_PATH", "data/task2_state.json"))
 REPORT_PATH = Path(os.getenv("TASK2_REPORT_PATH", "artifacts/task2/status.json"))
 TIMEOUT = 15
-USER_AGENT = "FPLVORTEX-Task2/1.0 (+official FPL data reporting)"
+USER_AGENT = "FPLVORTEX-Task2/1.1 (+official FPL data reporting)"
+STATE_SCHEMA_VERSION = 1
+SOLIO_MAX_AGE = timedelta(hours=24)
 
 
 def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def parse_aware_datetime(value: Any) -> datetime | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        return None
+    return parsed.astimezone(timezone.utc)
 
 
 def fetch_json(url: str) -> tuple[Any | None, str | None]:
@@ -37,32 +51,70 @@ def fetch_json(url: str) -> tuple[Any | None, str | None]:
 
 
 def resolve_gameweeks(events: list[dict]) -> tuple[dict | None, dict | None]:
-    """Return active GW (or next upcoming when between GWs) and next GW."""
-    ordered = sorted(events, key=lambda e: int(e.get("id", 0)))
-    current = next((e for e in ordered if e.get("is_current")), None)
+    """Return the current/next upcoming event pair without assuming a GW number."""
+    valid = []
+    for event in events:
+        if not isinstance(event, dict):
+            continue
+        try:
+            event_id = int(event["id"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if event_id > 0:
+            valid.append(event)
+    ordered = sorted(valid, key=lambda event: int(event["id"]))
+    current = next((event for event in ordered if event.get("is_current") is True), None)
     if current is None:
-        current = next((e for e in ordered if not e.get("finished")), None)
+        current = next((event for event in ordered if event.get("is_next") is True), None)
+    if current is None:
+        current = next((event for event in ordered if event.get("finished") is not True), None)
     next_event = next(
-        (e for e in ordered if current and int(e["id"]) > int(current["id"]) and not e.get("finished")),
+        (
+            event for event in ordered
+            if current
+            and int(event["id"]) > int(current["id"])
+            and event.get("finished") is not True
+        ),
         None,
     )
-    if current is None:
-        next_event = next((e for e in ordered if not e.get("finished")), None)
     return current, next_event
 
 
-def load_state() -> dict:
+def load_state() -> tuple[dict, str | None]:
+    """Distinguish a genuinely new installation from corrupt/unreadable history."""
+    if not STATE_PATH.exists():
+        return {}, None
     try:
-        data = json.loads(STATE_PATH.read_text())
-        return data if isinstance(data, dict) else {}
-    except (OSError, json.JSONDecodeError):
-        return {}
+        data = json.loads(STATE_PATH.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        return {}, f"Saved Task 2 history cannot be read ({type(exc).__name__}: {exc})."
+    if not isinstance(data, dict):
+        return {}, "Saved Task 2 history is not a JSON object."
+    if data.get("schema_version") != STATE_SCHEMA_VERSION:
+        return {}, "Saved Task 2 history has an unknown or missing schema_version; refusing an implicit reset."
+    snapshot = data.get("price_snapshot")
+    observed_at = parse_aware_datetime(data.get("price_snapshot_observed_at"))
+    if not isinstance(snapshot, dict) or observed_at is None:
+        return {}, "Saved Task 2 history is missing a valid price snapshot or timezone-aware observation timestamp."
+    for player_id, row in snapshot.items():
+        if not isinstance(player_id, str) or not isinstance(row, dict):
+            return {}, "Saved Task 2 price snapshot contains an invalid player record."
+        if type(row.get("now_cost")) is not int or row["now_cost"] <= 0:
+            return {}, f"Saved Task 2 price snapshot contains an invalid price for player {player_id}."
+    return data, None
 
 
 def save_state(state: dict) -> None:
+    """Atomically replace the state file after validating its top-level shape."""
+    if state.get("schema_version") != STATE_SCHEMA_VERSION:
+        raise ValueError("Refusing to save Task 2 state with an unsupported schema version.")
+    if not isinstance(state.get("price_snapshot"), dict):
+        raise ValueError("Refusing to save Task 2 state without a price snapshot.")
+    if parse_aware_datetime(state.get("price_snapshot_observed_at")) is None:
+        raise ValueError("Refusing to save Task 2 state without a timezone-aware observation timestamp.")
     STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
-    temp = STATE_PATH.with_suffix(".tmp")
-    temp.write_text(json.dumps(state, indent=2, sort_keys=True) + "\n")
+    temp = STATE_PATH.with_name(STATE_PATH.name + ".tmp")
+    temp.write_text(json.dumps(state, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     temp.replace(STATE_PATH)
 
 
@@ -71,38 +123,46 @@ def status(label: str, value: str, reason: str = "") -> dict:
 
 
 def official_price_snapshot(elements: list[dict]) -> dict[str, dict]:
-    return {
-        str(p["id"]): {
-            "name": p.get("web_name"),
-            "team": p.get("team"),
-            "now_cost": p.get("now_cost"),
-            "cost_change_event": p.get("cost_change_event"),
-            "transfers_in_event": p.get("transfers_in_event"),
-            "transfers_out_event": p.get("transfers_out_event"),
-            "selected_by_percent": p.get("selected_by_percent"),
+    snapshot = {}
+    for player in elements:
+        if not isinstance(player, dict) or player.get("id") is None:
+            continue
+        price = player.get("now_cost")
+        if type(price) is not int or price <= 0:
+            continue
+        snapshot[str(player["id"])] = {
+            "name": player.get("web_name"),
+            "team": player.get("team"),
+            "now_cost": price,
+            "cost_change_event": player.get("cost_change_event"),
+            "transfers_in_event": player.get("transfers_in_event"),
+            "transfers_out_event": player.get("transfers_out_event"),
+            "selected_by_percent": player.get("selected_by_percent"),
         }
-        for p in elements if p.get("id") is not None
-    }
+    return snapshot
 
 
-def price_families(elements: list[dict], state: dict, observed_at: str) -> tuple[list[dict], list[dict], dict]:
+def price_families(
+    elements: list[dict], state: dict, observed_at: str
+) -> tuple[list[dict], list[dict], dict]:
     snapshot = official_price_snapshot(elements)
     previous = state.get("price_snapshot")
     confirmed = []
     if isinstance(previous, dict):
-        for pid, row in snapshot.items():
-            old = previous.get(pid)
-            if isinstance(old, dict) and isinstance(row.get("now_cost"), int) and isinstance(old.get("now_cost"), int):
+        for player_id, row in snapshot.items():
+            old = previous.get(player_id)
+            if isinstance(old, dict) and type(old.get("now_cost")) is int:
                 delta = row["now_cost"] - old["now_cost"]
                 if delta:
                     confirmed.append({
-                        "player_id": pid, "name": row.get("name"),
+                        "player_id": player_id,
+                        "name": row.get("name"),
                         "old_price_m": old["now_cost"] / 10,
                         "new_price_m": row["now_cost"] / 10,
                         "direction": "RISE" if delta > 0 else "FALL",
                         "change_m": delta / 10,
                     })
-    # A prediction feed is deliberately opt-in and must be named by deployment.
+
     projection_source = (os.getenv("FPL_PRICE_PROJECTION_URL") or "").strip()
     potential_status = status(
         "A) Potential Price Changes",
@@ -113,62 +173,99 @@ def price_families(elements: list[dict], state: dict, observed_at: str) -> tuple
     )
     if not isinstance(previous, dict):
         confirmed_status = status(
-            "B) Confirmed Price Changes / accuracy", "NO VERIFIED DATA",
-            "No prior official price snapshot or timestamped forecast ledger exists; baseline and forecast accuracy are unavailable.",
+            "B) Confirmed Price Changes / accuracy",
+            "BASELINE CREATED — ACCURACY NOT AVAILABLE",
+            "This is the first valid official FPL observation. No historic change or forecast accuracy can be calculated yet.",
         )
     elif confirmed:
         confirmed_status = status(
-            "B) Confirmed Price Changes / accuracy", "BLOCKED",
-            f"{len(confirmed)} official FPL price change(s) verified against the saved observation, but no post-specific branded graphic can be rendered until the approved brand assets and renderer are available. Forecast accuracy remains unavailable without a timestamped prior forecast.",
+            "B) Confirmed Price Changes / accuracy",
+            "VERIFIED — NOT PUBLISHED",
+            f"{len(confirmed)} official FPL price change(s) verified against the previous saved observation. No authenticated publisher or Task 2 branded graphic is connected; forecast accuracy remains unavailable without a timestamped prior forecast.",
         )
     else:
         confirmed_status = status(
-            "B) Confirmed Price Changes / accuracy", "UNCHANGED — SKIPPED",
+            "B) Confirmed Price Changes / accuracy",
+            "UNCHANGED — SKIPPED",
             "No now_cost differences against the previous saved official observation.",
         )
     return confirmed, [potential_status, confirmed_status], snapshot
 
 
-def pick_player_pair(elements: list[dict]) -> tuple[dict | None, dict | None]:
-    """Choose same-position, broadly comparable price-band options from FPL data."""
+def pick_five_players(elements: list[dict]) -> list[dict]:
+    """Rank five available, established players from live FPL fields, one per club."""
     eligible = []
-    for p in elements:
-        if p.get("status") != "a" or p.get("minutes", 0) < 180:
+    for player in elements:
+        if not isinstance(player, dict) or player.get("status") != "a":
             continue
-        if p.get("element_type") not in (1, 2, 3, 4):
+        if type(player.get("minutes")) is not int or player["minutes"] < 180:
             continue
-        if not isinstance(p.get("now_cost"), int):
+        if player.get("element_type") not in (1, 2, 3, 4):
             continue
-        eligible.append(p)
-    eligible.sort(
-        key=lambda p: (
-            float(p.get("form") or 0) * 2
-            + float(p.get("points_per_game") or 0)
-            + float(p.get("ep_next") or 0) * 1.5
-            + float(p.get("total_points") or 0) / 100
-        ),
-        reverse=True,
-    )
-    for i, first in enumerate(eligible):
-        rivals = [
-            p for p in eligible[i + 1:]
-            if p.get("element_type") == first.get("element_type")
-            and abs(p["now_cost"] - first["now_cost"]) <= 15
-        ]
-        if rivals:
-            return first, rivals[0]
-    return None, None
+        if type(player.get("now_cost")) is not int or player["now_cost"] <= 0:
+            continue
+        if player.get("team") is None:
+            continue
+        try:
+            score = (
+                float(player.get("form") or 0) * 2
+                + float(player.get("points_per_game") or 0)
+                + float(player.get("ep_next") or 0) * 1.5
+                + float(player.get("total_points") or 0) / 100
+            )
+        except (TypeError, ValueError):
+            continue
+        eligible.append((score, player))
+    eligible.sort(key=lambda item: item[0], reverse=True)
+
+    selected = []
+    used_teams = set()
+    for score, player in eligible:
+        team = player["team"]
+        if team in used_teams:
+            continue
+        selected.append({
+            "id": player["id"],
+            "name": player.get("web_name"),
+            "team": team,
+            "position": player["element_type"],
+            "price_m": player["now_cost"] / 10,
+            "minutes": player["minutes"],
+            "form": player.get("form"),
+            "points_per_game": player.get("points_per_game"),
+            "ep_next": player.get("ep_next"),
+            "selection_score": round(score, 3),
+        })
+        used_teams.add(team)
+        if len(selected) == 5:
+            break
+    return selected
 
 
-def normalize_solio(payload: Any) -> tuple[dict | None, str]:
-    """Accept only an explicit, timestamped canonical schema; do not guess fields."""
+def normalize_solio(
+    payload: Any,
+    observed_at: str | None = None,
+    expected_gameweeks: set[int] | None = None,
+) -> tuple[dict | None, str]:
+    """Accept only timestamped, timezone-aware, fresh canonical fixture rows."""
     if not isinstance(payload, dict):
         return None, "Response is not a JSON object."
     version = payload.get("model_version") or payload.get("version")
-    timestamp = payload.get("timestamp") or payload.get("updated_at")
+    timestamp_raw = payload.get("timestamp") or payload.get("updated_at")
+    timestamp = parse_aware_datetime(timestamp_raw)
     rows = payload.get("fixtures")
-    if not version or not timestamp or not isinstance(rows, list):
-        return None, "Unrecognised schema: expected model_version/version, timestamp/updated_at and fixtures[]."
+    if not version or timestamp is None or not isinstance(rows, list):
+        return None, "Unrecognised schema: expected model_version/version, timezone-aware timestamp/updated_at and fixtures[]."
+
+    now = parse_aware_datetime(observed_at) if observed_at else datetime.now(timezone.utc)
+    if now is None:
+        return None, "Local observation timestamp is invalid."
+    age = now - timestamp
+    if age < timedelta(minutes=-5):
+        return None, "Solio timestamp is more than five minutes in the future."
+    if age > SOLIO_MAX_AGE:
+        return None, f"Solio data is stale ({int(age.total_seconds() // 3600)} hours old; maximum is 24 hours)."
+
     normalized = []
     for row in rows:
         if not isinstance(row, dict):
@@ -176,49 +273,77 @@ def normalize_solio(payload: Any) -> tuple[dict | None, str]:
         team = row.get("team")
         opponent = row.get("opponent")
         goals = row.get("projected_goals")
-        cs = row.get("clean_sheet_probability")
-        gw = row.get("gameweek")
-        if (isinstance(team, str) and isinstance(opponent, str)
-                and isinstance(goals, (int, float)) and 0 <= goals <= 8
-                and isinstance(cs, (int, float)) and 0 <= cs <= 1
-                and isinstance(gw, int)):
-            normalized.append({
-                "gameweek": gw, "team": team, "opponent": opponent,
-                "projected_goals": float(goals),
-                "clean_sheet_probability": float(cs),
-                "source": "S", "model_version": str(version), "timestamp": str(timestamp),
-            })
+        clean_sheet = row.get("clean_sheet_probability")
+        gameweek = row.get("gameweek")
+        if (
+            not isinstance(team, str) or not team.strip()
+            or not isinstance(opponent, str) or not opponent.strip()
+            or type(goals) not in (int, float) or not 0 <= goals <= 8
+            or type(clean_sheet) not in (int, float) or not 0 <= clean_sheet <= 1
+            or type(gameweek) is not int or gameweek <= 0
+        ):
+            continue
+        if expected_gameweeks is not None and gameweek not in expected_gameweeks:
+            continue
+        normalized.append({
+            "gameweek": gameweek,
+            "team": team.strip(),
+            "opponent": opponent.strip(),
+            "projected_goals": float(goals),
+            "clean_sheet_probability": float(clean_sheet),
+            "source": "S",
+            "model_version": str(version),
+            "timestamp": timestamp.isoformat(),
+        })
     if not normalized:
-        return None, "No fixture rows matched the required canonical fields and valid probability ranges."
-    return {"rows": normalized, "version": str(version), "timestamp": str(timestamp)}, ""
+        return None, "No fixture rows matched the required canonical fields, valid ranges and expected Gameweek scope."
+    return {"rows": normalized, "version": str(version), "timestamp": timestamp.isoformat()}, ""
+
+
+def blocked_report(observed_at: str, reason: str) -> dict:
+    return {
+        "task": "FPLVORTEX TASK 2",
+        "observed_at_utc": observed_at,
+        "sources": [FPL_BOOTSTRAP, FPL_FIXTURES],
+        "families": [
+            status("A) Potential Price Changes", "BLOCKED", reason),
+            status("B) Confirmed Price Changes / accuracy", "BLOCKED", reason),
+            status("C) Five FPL Picks player comparison", "BLOCKED", reason),
+            status("D) Projected Goals, Clean Sheets & FDR", "BLOCKED", reason),
+        ],
+        "details": {},
+        "coordination": "COORDINATION NOT CONNECTED / HISTORY NOT DURABLE across tasks / EVENT TRIGGER NOT AVAILABLE",
+        "publishing": "NOT CONFIGURED — no authenticated publisher is invoked by Task 2.",
+        "next_check": "Repair or restore the saved history, then rerun Task 2.",
+        "all_families_reported": True,
+    }
 
 
 def run() -> dict:
     observed_at = utc_now()
     bootstrap, boot_error = fetch_json(FPL_BOOTSTRAP)
     fixtures, fixture_error = fetch_json(FPL_FIXTURES)
-    state = load_state()
+    state, state_error = load_state()
     report = {
         "task": "FPLVORTEX TASK 2",
         "observed_at_utc": observed_at,
         "sources": [FPL_BOOTSTRAP, FPL_FIXTURES],
         "families": [],
         "details": {},
-        "coordination": "COORDINATION NOT CONNECTED / HISTORY NOT DURABLE beyond repository state commits / EVENT TRIGGER NOT AVAILABLE",
+        "coordination": "COORDINATION NOT CONNECTED / HISTORY NOT DURABLE across tasks / EVENT TRIGGER NOT AVAILABLE",
         "publishing": "NOT CONFIGURED — no authenticated publisher is invoked by Task 2.",
     }
 
-    if not isinstance(bootstrap, dict) or not isinstance(bootstrap.get("elements"), list):
+    if state_error:
+        report = blocked_report(observed_at, state_error)
+    elif not isinstance(bootstrap, dict) or not isinstance(bootstrap.get("elements"), list):
         reason = boot_error or "Official FPL bootstrap payload missing required elements."
-        report["families"] = [
-            status("A) Potential Price Changes", "BLOCKED", reason),
-            status("B) Confirmed Price Changes / accuracy", "BLOCKED", reason),
-            status("C) Five FPL Picks player comparison", "BLOCKED", reason),
-            status("D) Projected Goals, Clean Sheets & FDR", "BLOCKED", reason),
-        ]
+        report = blocked_report(observed_at, reason)
     else:
         elements = bootstrap["elements"]
         events = bootstrap.get("events", [])
+        if not isinstance(events, list):
+            events = []
         current, next_event = resolve_gameweeks(events)
         confirmed, price_statuses, snapshot = price_families(elements, state, observed_at)
         report["families"].extend(price_statuses)
@@ -226,52 +351,65 @@ def run() -> dict:
         report["details"]["live_gameweek"] = current.get("id") if current else None
         report["details"]["next_gameweek"] = next_event.get("id") if next_event else None
         report["details"]["official_fpl_observed_at"] = observed_at
+        report["details"]["official_fpl_fixture_count"] = len(fixtures) if isinstance(fixtures, list) else None
 
-        first, second = pick_player_pair(elements)
-        if first and second:
-            report["details"]["comparison_candidates"] = [
-                {"id": first.get("id"), "name": first.get("web_name"), "team": first.get("team"),
-                 "position": first.get("element_type"), "price_m": first.get("now_cost", 0) / 10},
-                {"id": second.get("id"), "name": second.get("web_name"), "team": second.get("team"),
-                 "position": second.get("element_type"), "price_m": second.get("now_cost", 0) / 10},
-            ]
+        picks = pick_five_players(elements)
+        if len(picks) == 5:
+            report["details"]["five_fpl_picks"] = picks
             report["families"].append(status(
-                "C) Five FPL Picks player comparison", "BLOCKED",
-                "Live FPL comparison candidates selected, but the existing FPLVORTEX brand backgrounds are not yet wired into a Task 2 comparison renderer, and the report-specific comparison layout is not implemented; no graphic or post caption was created.",
+                "C) Five FPL Picks player comparison",
+                "READY FOR GRAPHIC — NOT PUBLISHED",
+                "Five live official-FPL candidates selected from available players with at least 180 season minutes, ranked by current form, points per game, ep_next and total points; at most one candidate per club. This is a shortlist, not a personalised squad recommendation. Branded comparison renderer and publisher are not connected.",
             ))
         else:
             report["families"].append(status(
-                "C) Five FPL Picks player comparison", "NO VERIFIED DATA",
-                "Could not identify two active same-position players in a comparable price band from official FPL data.",
+                "C) Five FPL Picks player comparison",
+                "NO VERIFIED DATA",
+                f"Only {len(picks)} eligible distinct-club candidates passed the availability, minutes and position gates; five are required.",
             ))
 
-        if fixture_error:
-            report["families"].append(status("D) Projected Goals, Clean Sheets & FDR", "BLOCKED", fixture_error))
+        if fixture_error or not isinstance(fixtures, list):
+            report["families"].append(status(
+                "D) Projected Goals, Clean Sheets & FDR",
+                "BLOCKED",
+                fixture_error or "Official FPL fixtures response is not a list.",
+            ))
         else:
             solio, solio_error = fetch_json(SOLIO_URL)
-            normalized, schema_error = normalize_solio(solio)
+            expected_gws = {
+                int(event["id"]) for event in (current, next_event)
+                if isinstance(event, dict) and str(event.get("id", "")).isdigit()
+            }
+            normalized, schema_error = normalize_solio(
+                solio, observed_at=observed_at, expected_gameweeks=expected_gws or None
+            )
             if normalized:
                 report["details"]["solio"] = normalized
                 report["families"].append(status(
-                    "D) Projected Goals, Clean Sheets & FDR", "BLOCKED",
-                    "Solio data matched its explicit schema, but the existing FPLVORTEX portrait background is not yet wired into a Task 2 projection renderer; values are retained for a future validated renderer, not published.",
+                    "D) Projected Goals, Clean Sheets & FDR",
+                    "DATA VERIFIED — GRAPHIC BLOCKED",
+                    "Timestamped Solio rows passed schema, freshness, range and Gameweek-scope checks. The approved FPLVORTEX projection template and renderer are not connected; values are retained for validation and are not published.",
                 ))
             else:
                 report["families"].append(status(
-                    "D) Projected Goals, Clean Sheets & FDR", "NO VERIFIED DATA",
+                    "D) Projected Goals, Clean Sheets & FDR",
+                    "NO VERIFIED DATA",
                     f"Solio fallback unavailable or unrecognised ({solio_error or schema_error}); no configured odds-provider adapter. No goals or clean-sheet figures were invented.",
                 ))
 
-        # Keep official snapshot for future comparisons. First run intentionally has no baseline.
+        # Save a new baseline only after a valid bootstrap and intact prior history.
         state["price_snapshot"] = snapshot
         state["price_snapshot_observed_at"] = observed_at
-        state["schema_version"] = 1
+        state["schema_version"] = STATE_SCHEMA_VERSION
         save_state(state)
 
-    report["next_check"] = "Next scheduled daily evening catch-up check; no event-driven monitoring or exact price-change timing is available."
+    report["next_check"] = report.get(
+        "next_check",
+        "Next scheduled daily catch-up check; no event-driven monitoring or exact price-change timing is available.",
+    )
     report["all_families_reported"] = len(report["families"]) == 4
     REPORT_PATH.parent.mkdir(parents=True, exist_ok=True)
-    REPORT_PATH.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
+    REPORT_PATH.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     for family in report["families"]:
         print(f'{family["family"]}: {family["status"]} — {family["reason"]}')
     print(f"REPORT: {REPORT_PATH}")
