@@ -1,79 +1,36 @@
 # FPL Vortex — Verified Premier League News Bot
 
-This repository collects Premier League news candidates and publishes only stories
-that pass **Verification Engine V2**.
+This repository reads player availability news from the **official Fantasy Premier League API** and publishes only records that pass **Verification Engine V2**.
 
-## Safety policy
+## Live data policy
 
-The shipped policy is deliberately strict:
+The live publisher uses **only** the official FPL `bootstrap-static` API,
+specifically each player's current `news`, `news_added`, `status` and
+availability fields. RSS, Google News, club feeds, social posts, X searches,
+third-party sports feeds and external article enrichment are not used for live
+discovery.
 
-- **Only Premier League–related TRANSFERS, INJURIES, SUSPENSIONS, and
-  PRESS_CONFERENCE quotes are eligible.** Manager appointments/departures,
-  contract extensions, club statements, and all other categories are
-  rejected even when officially confirmed.
-- First-party `OFFICIAL` or `COMPLETED` events publish as **CONFIRMED**.
-- A separate transfer-only **REPORTED** lane accepts Fabrizio Romano,
-  David Ornstein/The Athletic, BBC Sport, and Sky Sports: one independent
-  source for `TALKS`/`NEGOTIATION`/`BID`; two for
-  `AGREEMENT`/`MEDICAL`/`HERE_WE_GO`. It also accepts structured completed rows
-  from FotMob's Premier League transfer table within 48 hours. `INTEREST`,
-  `RUMOUR`, and unstructured third-party completion claims never publish.
-- First-party club, Premier League, FPL, FA, or other configured governing-body
-  evidence is still required for **CONFIRMED** wording, and every story must
-  involve an active Premier League club/player relationship (league validation
-  is a hard gate — non-PL news is rejected).
-- Missing, stale, ambiguous, cross-sport, conflicting, or ungrounded facts fail
-  closed and cannot reach X.
-- Post text is deterministic and uses verified facts only. Missing fee, contract,
-  diagnosis, return date, etc. are omitted rather than guessed.
+Only FPL API injury and suspension updates are eligible for this live feed.
+FPL's public API is not a complete transfer-news or manager press-conference
+service, so the bot must not invent transfer confirmations, quotes, return
+dates or other missing facts. Unavailable/not-in-squad statuses are not labelled
+as injuries unless the FPL news text contains an explicit medical/fitness cue.
+Stale, undated, ambiguous or unsupported records fail closed.
 
-### TRANSFER: separate CONFIRMED and REPORTED lanes
-
-A transfer receives **CONFIRMED** wording only when a first-party official
-source (buying club, selling club, official league site, or verified official
-club account) states that the move is signed/joined/completed.
-
-Reliable but non-official transfer updates use a distinct **REPORTED** lane:
-
-- approved sources only: Fabrizio Romano, David Ornstein/The Athletic, BBC Sport,
-  and Sky Sports;
-- one approved source for `TALKS`, `NEGOTIATION`, or `BID`;
-- two independent approved publishers for `AGREEMENT`, `MEDICAL`, or
-  `HERE_WE_GO` (Ornstein and The Athletic count as one newsroom);
-- structured FotMob rows may publish `COMPLETED` only as **REPORTED/LISTED**, are
-  limited to 48 hours, and must carry a real FotMob player ID plus a current PL
-  club on at least one side of the move;
-- `INTEREST`, `RUMOUR`, unstructured FotMob text, and other non-official claims
-  labelled `OFFICIAL` or `COMPLETED` remain blocked;
-- player, FROM club, TO club, Premier League relevance, freshness, source URL,
-  contradiction, duplicate, and confidence gates must still pass.
-
-`src/verification/official_transfer_gate.py` protects official posts, while
-`src/verification/reported_transfer_gate.py` independently re-checks reported
-posts before rendering. A reported decision can never receive confirmed
-wording.
+Captions use British English, no more than **280 characters**, and exactly
+**three relevant SEO hashtags**. Player portraits, club badges and fallback
+kits are resolved from official FPL/Premier League assets only.
 
 ### Renderer status
 
-The previous rendering systems were completely removed. The replacement
-`src/rendering/` package implements the owner's four uploaded master references:
-transfer, injury, suspension and press conference. It renders RGB 3840×2160 PNGs
-with fixed FPL VORTEX/PL header branding, a fixed five-zone footer, calculated
-data rows, automatic text fitting, verified FROM → TO direction and identity-safe
-image resolution. The approved renderer is used by verified production drafts
-for every supported category.
-
-### PRESS_CONFERENCE: official Premier League round-up only
-
-The combined press-conference post is publishable only from a verified
-PremierLeague.com round-up. One first-party Premier League article is sufficient
-authority; media and journalist reports cannot enter this route. The article
-must still provide a grounded manager, club, quote summary, key quotes and the
-complete extracted round-up before `src/verification/press_conference_gate.py`
-authorizes the reference-template graphic.
-
-Caption and image generation remain fact-only. Live posting still requires a
-fully publishable V2 decision and all event-specific authorization gates.
+The renderer uses the owner's uploaded landscape purple and green templates
+from `assets/branding/` as the actual post backgrounds. The lion mark, Premier
+League mark and social footer remain part of the supplied artwork; dynamic
+verified content is drawn only in the open centre area. The vertical template
+is reserved for vertical video/cover outputs. Player portraits, team badges and
+kits use official FPL/Premier League assets only; if an asset cannot be
+verified, the image slot is left empty rather than filled with a third-party
+photo.
 
 ### Injury/suspension classification: ambiguous trigger phrases require corroboration
 
@@ -98,35 +55,29 @@ You can also disable the `FPL Vortex Bot` workflow in the Actions UI.
 
 ## Production behavior
 
-The scheduled GitHub workflow is configured for **set-and-forget live posting**:
+The scheduled GitHub workflow checks the official FPL API every 20 minutes.
+Only fresh, dated injury/suspension news from FPL player records can enter the
+live publisher. A poll with no qualifying change creates no post.
 
-- the main bot checks for new official confirmed stories every **20 minutes**
-  so transfer, injury, and suspension confirmations are not stale. X only sees
-  actual posts, not source checks.
-- live posting is enabled automatically on every scheduled run
-- every V2-verified **confirmed transfer, injury, and suspension** story is eligible to post
-- press conferences are collected by the same verification engine but are
-  reserved for the dedicated deadline round-up, preventing a partial article
-  from being posted before all available manager sections are present
-- confirmed manager, contract, and other non-target items are intentionally skipped from live posting
-- safety caps default to **2 posts per run, 4 per hour, 16 per day**. Posts are
-  spaced by human-like jitter (90–240s) one at a time — that pacing, not
-  throttling, is the anti-flag mechanism — and the X-safety cooldown stops the
-  run instantly if X signals automation/spam/rate-limit (codes 226/326/429),
-  backing off 3 hours (flagged) or 30 minutes (rate-limited) before any further
-  attempt
-- X captions are concise non-premium-safe posts: no more than four visible
-  lines, no long source URL, and relevant club/event/FPL hashtags. The verified
-  image card carries the larger visual detail.
-- every run writes a clear GitHub Actions summary explaining why it posted or did not post
-- if X posting cookies expire, the run fails with an actionable `X-AUTH` message
-  pointing at `X_POST_AUTH_TOKEN` / `X_POST_CT0_TOKEN`
-- `BOT_PAUSED=true` remains the single emergency kill switch
+- The source of live news is `https://fantasy.premierleague.com/api/bootstrap-static/`.
+- Only FPL API injury/suspension facts are eligible; transfer and press-conference
+  stories are not invented from unrelated sources.
+- Captions are British English, maximum 280 characters, with exactly three
+  relevant hashtags: FPL, the news category and the affected club.
+- Every post graphic uses one of the uploaded landscape FPL VORTEX templates.
+- Real player portraits, kits and club badges come only from official FPL/PL
+  asset endpoints; missing assets are omitted.
+- The existing verification gates, duplicate ledger, daily/hourly caps and X
+  safety cooldowns remain mandatory.
+- X delivery must be confirmed with a real post ID before a post is reported
+  as published. Authentication failures still require refreshed X cookies.
 
 ### FPL deadline press-conference round-up
 
-The `FPL Deadline Press Conference Round-Up` workflow polls every 10 minutes and
-opens a 30-minute posting window before the official FPL deadline:
+The former external press-conference round-up is not part of the live FPL-only
+publisher. The public FPL API does not provide complete manager press-conference
+quotes, so no press-conference post is created unless that data becomes available
+from the official FPL API itself:
 
 - source = the verified PremierLeague.com combined press-conference article only
 - content = one 3840×2160 reference-template graphic with latest news, key
