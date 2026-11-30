@@ -46,6 +46,7 @@ def decision(
 
 def render(value):
     text = VerifiedPostRenderer(SourceRegistry.load()).render(value)
+    assert len(text) <= 280
     assert twitter_weight(text) <= 280
     assert "http" not in text
     assert "Verified by" not in text
@@ -106,11 +107,11 @@ def test_official_transfer_uses_completed_status_and_three_hashtags():
             source_ids=["club.chelsea"],
         )
     )
-    assert text.splitlines()[0] == "🚨 REPORTED TRANSFER — Dynamic Player"
+    assert text.splitlines()[0] == "🚨 FPL TRANSFER UPDATE — Dynamic Player"
     assert "Status: COMPLETED" in text
     assert "Deal — Permanent" in text
     assert "Arsenal → Chelsea" in text
-    assert text.splitlines()[-1] == "#FPL #TransferNews #Chelsea"
+    assert text.splitlines()[-1] == "#FPL #FPLTransfers #Chelsea"
 
 
 def test_transfer_in_progress_status_is_locked():
@@ -161,12 +162,12 @@ def test_suspension_template_exact():
         )
     )
     assert text == (
-        "⛔ SUSPENSION UPDATE — Dynamic Player\n"
+        "⛔ FPL SUSPENSION UPDATE — Dynamic Player\n"
         "Arsenal | Red card\n"
         "Status: SUSPENDED\n"
         "\n"
         "Check your squad before the deadline.\n"
-        "#FPL #SuspensionNews #Arsenal"
+        "#FPL #FPLSuspension #Arsenal"
     )
 
 
@@ -183,12 +184,12 @@ def test_injury_template_exact_for_unknown_return():
         )
     )
     assert text == (
-        "🚑 INJURY UPDATE — Dynamic Player\n"
+        "🚑 FPL INJURY UPDATE — Dynamic Player\n"
         "Arsenal | Knee injury – Unknown return date\n"
         "Status: OUT\n"
         "\n"
         "Monitor for more news if you own him.\n"
-        "#FPL #InjuryNews #Arsenal"
+        "#FPL #FPLInjuryNews #Arsenal"
     )
 
 
@@ -219,12 +220,12 @@ def test_press_template_exact():
         )
     )
     assert text == (
-        "🎙️ PRESS CONFERENCE — Mikel Arteta\n"
+        "🎙️ FPL TEAM NEWS — Mikel Arteta\n"
         "Arsenal | The squad is ready for the season\n"
         "Status: CONFIRMED\n"
         "\n"
         "Use the update when planning your next FPL move.\n"
-        "#FPL #PressConference #Arsenal"
+        "#FPL #FPLTeamNews #Arsenal"
     )
 
 
@@ -255,5 +256,5 @@ def test_extreme_verified_values_keep_fixed_shape_inside_normal_x_limit():
     assert len(lines) == 6
     assert lines[2] == "Status: CONFIRMED"
     assert lines[3] == ""
-    assert lines[5].startswith("#FPL #PressConference ")
+    assert lines[5].startswith("#FPL #FPLTeamNews ")
     assert twitter_weight(text) <= 280
