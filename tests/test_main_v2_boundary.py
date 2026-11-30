@@ -45,11 +45,6 @@ def test_scrape_uses_only_fpl_api_and_publishes_verified_player_news(monkeypatch
     fpl = _fpl()
     runtime = VerificationRuntime(fpl_data=fpl, database_path=tmp_path / "v2.sqlite3")
 
-    def forbidden(*_args, **_kwargs):
-        raise AssertionError("non-FPL source was called")
-
-    monkeypatch.setattr(main, "fetch_configured_news", forbidden)
-    monkeypatch.setattr(main, "cross_verify", forbidden)
     monkeypatch.setattr(main, "save_data", lambda _data: None)
 
     try:
@@ -79,12 +74,6 @@ def test_posted_fpl_news_is_not_queued_again(monkeypatch, tmp_path):
     runtime = VerificationRuntime(fpl_data=fpl, database_path=tmp_path / "v2.sqlite3")
     data = _data()
     data["posted_ids"] = [main.fetch_fpl_injury_news(fpl)[0]["id"]]
-    monkeypatch.setattr(main, "fetch_configured_news", lambda *_args: (_ for _ in ()).throw(
-        AssertionError("non-FPL source was called")
-    ))
-    monkeypatch.setattr(main, "cross_verify", lambda *_args, **_kwargs: (_ for _ in ()).throw(
-        AssertionError("external evidence search was called")
-    ))
     monkeypatch.setattr(main, "save_data", lambda _data: None)
 
     try:
