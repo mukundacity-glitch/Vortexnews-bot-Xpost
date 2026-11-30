@@ -211,3 +211,84 @@ def test_state_save_requires_aware_timestamp_and_supported_schema(tmp_path, monk
     else:
         raise AssertionError("save_state should reject a naive timestamp")
     assert not path.exists()
+
+
+
+def test_run_creates_first_baseline_and_always_reports_four_families(tmp_path, monkeypatch):
+    state_path = tmp_path / "task2_state.json"
+    report_path = tmp_path / "status.json"
+    monkeypatch.setattr(task2, "STATE_PATH", state_path)
+    monkeypatch.setattr(task2, "REPORT_PATH", report_path)
+
+    players = []
+    for player_id in range(1, 6):
+        players.append({
+            "id": player_id, "web_name": f"Player {player_id}",
+            "team": player_id, "status": "a", "minutes": 900,
+            "element_type": 3, "now_cost": 60 + player_id,
+            "form": "5.0", "points_per_game": "4.0",
+            "ep_next": "3.0", "total_points": 60,
+        })
+    bootstrap = {
+        "elements": players,
+        "events": [
+            {"id": 14, "is_current": True, "finished": False},
+            {"id": 15, "is_current": False, "finished": False},
+        ],
+    }
+
+    def fake_fetch(url):
+        if url == task2.FPL_BOOTSTRAP:
+            return bootstrap, None
+        if url == task2.FPL_FIXTURES:
+            return [{"id": 100, "event": 14}], None
+        return None, "Solio unavailable"
+
+    monkeypatch.setattr(task2, "fetch_json", fake_fetch)
+    report = task2.run()
+
+    assert report["all_families_reported"] is True
+    assert len(report["families"]) == 4
+    assert report["details"]["live_gameweek"] == 14
+    assert len(report["details"]["five_fpl_picks"]) == 5
+    saved = json.loads(state_path.read_text(encoding="utf-8"))
+    assert saved["schema_version"] == task2.STATE_SCHEMA_VERSION
+    assert saved["price_snapshot"]["1"]["now_cost"] == 61
+    assert report_path.exists()
+
+
+def test_run_does_not_overwrite_corrupt_history(tmp_path, monkeypatch):
+    state_path = tmp_path / "task2_state.json"
+    report_path = tmp_path / "status.json"
+    original = "{corrupt-history"
+    state_path.write_text(original, encoding="utf-8")
+    monkeypatch.setattr(task2, "STATE_PATH", state_path)
+    monkeypatch.setattr(task2, "REPORT_PATH", report_path)
+    monkeypatch.setattr(
+        task2, "fetch_json",
+        lambda url: ({"elements": [], "events": []}, None) if url == task2.FPL_BOOTSTRAP
+        else ([{"id": 1}], None),
+    )
+
+    report = task2.run()
+
+    assert len(report["families"]) == 4
+    assert all(family["status"] == "BLOCKED" for family in report["families"])
+    assert state_path.read_text(encoding="utf-8") == original
+    assert report_path.exists()
+
+
+def test_run_rejects_empty_official_player_list(tmp_path, monkeypatch):
+    monkeypatch.setattr(task2, "STATE_PATH", tmp_path / "state.json")
+    monkeypatch.setattr(task2, "REPORT_PATH", tmp_path / "status.json")
+    monkeypatch.setattr(
+        task2, "fetch_json",
+        lambda url: ({"elements": [], "events": []}, None) if url == task2.FPL_BOOTSTRAP
+        else ([{"id": 1}], None),
+    )
+
+    report = task2.run()
+
+    assert len(report["families"]) == 4
+    assert all(family["status"] == "BLOCKED" for family in report["families"])
+    assert not (tmp_path / "state.json").exists()
