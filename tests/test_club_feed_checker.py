@@ -99,17 +99,18 @@ def test_a_working_feed_short_circuits_and_builds_a_config_entry(monkeypatch):
     assert entry["declared_sport"] == "football"
 
 
-def test_generated_entry_matches_the_existing_feeds_schema():
-    """A generated entry must be pasteable into config/feeds.json as-is."""
-    existing = json.loads(Path("config/feeds.json").read_text())["feeds"]
-    direct = next(f for f in existing if f["transport"] == "DIRECT_RSS")
+def test_external_feed_configuration_is_disabled_for_fpl_only_mode():
+    """Club RSS discovery must not be re-enabled by generated feed entries."""
+    config = json.loads(Path("config/feeds.json").read_text())
+    assert config["feeds"] == []
+    assert config["social_feeds"] == []
+    assert config["official_discovery"]["enabled"] is False
     generated = checker.feed_entry(
         {"club": "club.arsenal", "feed_url": "https://www.arsenal.com/rss"},
         {"id": "club.arsenal"},
     )
-    assert set(generated) == set(direct), (
-        f"schema drift: generated={sorted(generated)} existing={sorted(direct)}"
-    )
+    assert generated["transport"] == "DIRECT_RSS"
+    assert generated not in config["feeds"]
 
 
 def test_checker_never_fails_the_build(monkeypatch, tmp_path):
