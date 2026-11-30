@@ -11,7 +11,7 @@ from typing import Any, Mapping, Optional
 import requests
 from PIL import Image, ImageDraw
 
-from src.constants import CLUB_ALIASES, CLUB_COLORS, FPL_LOGO_IDS
+from src.constants import CLUB_ALIASES, CLUB_COLORS
 from src.fpl_feed import fetch_fpl_data, find_player_in_fpl
 
 CACHE = Path(".cache/render_assets")
@@ -201,15 +201,6 @@ def resolve_club_logo(
             if image:
                 return image
 
-    key = CLUB_ALIASES.get(_norm(club_name))
-    badge_id = FPL_LOGO_IDS.get(key or club_name)
-    if badge_id:
-        image = _download_image(
-            f"https://resources.premierleague.com/premierleague/badges/100/t{badge_id}.png",
-            _safe_name("pl_badge", badge_id),
-        )
-        if image:
-            return image
 
     # No third-party badge fallback: use an FPL badge or leave the slot empty.
     return None

@@ -1828,7 +1828,8 @@ async def post_item(post_client, item, data):
         print(f"  [IMG] V2 card missing — regenerating from verified facts: {item.get('player')!r}")
         try:
             create_verified_card(
-                v2_decision, _VERIFICATION_RUNTIME.sources, image_path
+                v2_decision, _VERIFICATION_RUNTIME.sources, image_path,
+                require_fpl_visuals=True,
             )
         except Exception as e:
             print(f"  [IMG] verified-card regeneration raised: {e}")
@@ -2411,7 +2412,8 @@ async def build_draft(item, data, fpl):
             body = decision.rendered_text or _VERIFICATION_RUNTIME.renderer.render(decision)
             image_path = PENDING_DIR / f"{_slug(item)}.png"
             create_verified_card(
-                decision, _VERIFICATION_RUNTIME.sources, image_path
+                decision, _VERIFICATION_RUNTIME.sources, image_path,
+                require_fpl_visuals=True,
             )
             if not image_path.exists() or image_path.stat().st_size < 1000:
                 raise RuntimeError("verified card missing or empty")
