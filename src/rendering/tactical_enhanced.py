@@ -112,7 +112,7 @@ class EnhancedTacticalGraphicRenderer(TacticalGraphicRenderer):
             image,
             right,
             fill=(1, 3, 10, 255),
-            outline=(123, 38, 238, 255),
+            outline=(*CYAN, 255),
             width=7,
             radius=38,
             glow=False,
