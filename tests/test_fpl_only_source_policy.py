@@ -119,7 +119,7 @@ def test_live_card_rejects_non_fpl_authority(monkeypatch, tmp_path):
         verified_facts={"subject_name": "Example Player", "club_name": "Arsenal"},
     )
     try:
-        create_verified_card(decision, None, tmp_path / "blocked.png")
+        create_verified_card(decision, None, tmp_path / "blocked.png", require_fpl_visuals=True)
     except RenderingAuthorizationError as exc:
         assert "only official FPL API" in str(exc)
     else:
@@ -179,7 +179,7 @@ def test_live_card_requires_fpl_portrait_and_current_team_crest(monkeypatch, tmp
         verified_facts={"subject_name": "Example Player", "club_name": "Arsenal"},
     )
     assert card.create_verified_card(decision, None, tmp_path / "approved.png",
-                                     fpl_data=fpl_data).endswith("approved.png")
+                                     fpl_data=fpl_data, require_fpl_visuals=True).endswith("approved.png")
 
 
 def test_live_card_fails_closed_when_player_portrait_is_missing(monkeypatch, tmp_path):
@@ -207,7 +207,7 @@ def test_live_card_fails_closed_when_player_portrait_is_missing(monkeypatch, tmp
     )
     try:
         card.create_verified_card(decision, None, tmp_path / "blocked.png",
-                                  fpl_data=fpl_data)
+                                  fpl_data=fpl_data, require_fpl_visuals=True)
     except RenderingAuthorizationError as exc:
         assert "player portrait unavailable" in str(exc)
     else:
