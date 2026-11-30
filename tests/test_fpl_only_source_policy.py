@@ -77,3 +77,29 @@ def test_unavailable_status_is_not_automatically_called_an_injury():
         "Player Two", "Player Four",
     ]
     assert all(row["_fpl_pre_built"]["event"] == "injury" for row in rows)
+
+
+
+def test_only_structured_official_fpl_claims_can_enrich_live_history():
+    from types import SimpleNamespace
+    from src.verification.engine import _is_fpl_api_claim
+
+    api_claim = SimpleNamespace(
+        source_id="official.fpl",
+        document=SimpleNamespace(metadata={
+            "structured_official": True,
+            "structured_source": "FPL_BOOTSTRAP",
+        }),
+    )
+    rss_claim = SimpleNamespace(
+        source_id="media.bbc_sport",
+        document=SimpleNamespace(metadata={"structured_official": False}),
+    )
+    legacy_fpl_claim = SimpleNamespace(
+        source_id="official.fpl",
+        document=SimpleNamespace(metadata={"structured_source": "OTHER"}),
+    )
+
+    assert _is_fpl_api_claim(api_claim)
+    assert not _is_fpl_api_claim(rss_claim)
+    assert not _is_fpl_api_claim(legacy_fpl_claim)
