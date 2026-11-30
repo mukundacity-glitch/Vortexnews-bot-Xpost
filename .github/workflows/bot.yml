@@ -30,7 +30,7 @@ jobs:
         id: window
         run: |
           echo "should_run=true" >> "$GITHUB_OUTPUT"
-          echo "Checking for new official confirmed PL transfer/injury/suspension stories."
+          echo "Checking for new official FPL player availability and suspension updates."
 
       - name: Checkout
         if: steps.window.outputs.should_run == 'true'
@@ -107,9 +107,7 @@ jobs:
           VERIFICATION_V2_LIVE: ${{ vars.VERIFICATION_V2_LIVE || 'true' }}
           DRY_RUN: ${{ vars.DRY_RUN || 'false' }}
           VERIFICATION_V2_ALLOW_DB_REBUILD: ${{ vars.VERIFICATION_V2_ALLOW_DB_REBUILD }}
-          # The dedicated deadline workflow owns the combined press roundup so
-          # it is not published early while manager conferences are incomplete.
-          LIVE_EVENT_SCOPE: transfer,loan,loan_option,injury,suspension,renewal
+          LIVE_EVENT_SCOPE: injury,suspension
           SAVE_DRAFTS_TO_DISK: false
           MAX_POSTS_PER_RUN: 2
           MAX_POSTS_PER_HOUR: 4
@@ -170,8 +168,7 @@ jobs:
           git config user.email "bot@users.noreply.github.com"
           git add data/posted_news.json 2>/dev/null || true
           git add posted_news.json fpl_player_state.json 2>/dev/null || true
-          git add data/club_feeds.json 2>/dev/null || true
-          if git diff --cached --quiet; then
+          git add           if git diff --cached --quiet; then
             echo "No state changes to commit."
           else
             git commit -m "update bot state [skip ci]"
