@@ -230,3 +230,14 @@ only an audited reset may temporarily set
 
 See [`VERIFICATION_V2.md`](VERIFICATION_V2.md) for decision rules, migration, and
 operational details.
+
+
+## Task 2 — Price Watch, Player Comparison & Projected Goals
+
+A separate once-daily workflow is defined in
+`.github/workflows/task2-price-watch.yml`. It runs
+`task2_price_watch.py`, reports all four required families, and saves an
+official FPL price observation for future comparisons. It does not use the
+news bot's publisher or alter its workflow.
+
+See [Task 2 operational scope and current limitations](docs/TASK2_PRICE_WATCH.md).
