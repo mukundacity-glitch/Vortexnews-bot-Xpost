@@ -71,6 +71,15 @@ STYLES = {
     EventType.PRESS_CONFERENCE: Style("PRESS CONFERENCE", (123, 38, 238), (20, 18, 120)),
 }
 
+# These are the owner's exact uploaded master backgrounds already stored in
+# assets/branding. X cards use the two landscape files; the portrait template
+# is reserved for vertical video/cover outputs.
+TEMPLATE_FILES = {
+    "purple": "file_00000000086c81f9a74e655be7455c0c.png",
+    "green": "file_000000000bac81f99f529f38efcd282a.png",
+    "vertical": "file_00000000b91c81f988b5b91392830b48.png",
+}
+
 
 @dataclass(frozen=True)
 class Field:
@@ -92,9 +101,9 @@ class MasterGraphicRenderer:
         if decision.event_type not in STYLES:
             raise ValueError(f"unsupported graphic category: {decision.event_type.value}")
 
+        # Use the supplied branded master artwork as the actual canvas.
+        # Do not redraw, replace or cover its lion, PL mark or social footer.
         image = self._base(decision.event_type)
-        self._header(image, decision)
-        self._footer(image, decision)
         if decision.event_type == EventType.PRESS_CONFERENCE:
             self._press_body(image, decision)
         else:
@@ -109,28 +118,27 @@ class MasterGraphicRenderer:
     # ── Fixed master framework ──────────────────────────────────────────
 
     def _base(self, event: EventType) -> Image.Image:
-        style = STYLES[event]
-        image = Image.new("RGB", CANVAS, (0, 0, 0))
-        body_box = (0, BODY_TOP, W, BODY_BOTTOM)
-        texture_path = self.branding / "stadium_texture.jpg"
-        if texture_path.exists():
-            texture = Image.open(texture_path).convert("RGB")
-            texture = ImageOps.fit(texture, (W, BODY_BOTTOM-BODY_TOP), method=Image.Resampling.LANCZOS, centering=(0.2, 0.5))
-            texture = ImageEnhance.Contrast(texture).enhance(1.1)
-            image.paste(texture, (0, BODY_TOP))
-        draw = ImageDraw.Draw(image)
-
-        # Category atmosphere and a right-side dark image stage.
-        tint = Image.new("RGBA", CANVAS, (*style.atmosphere, 0))
-        td = ImageDraw.Draw(tint)
-        td.rectangle(body_box, fill=(*style.atmosphere, 92))
-        for x in range(W):
-            alpha = int(20 + 170 * (x / W) ** 1.8)
-            td.line((x, BODY_TOP, x, BODY_BOTTOM), fill=(0, 0, 0, alpha))
-        image.paste(tint, (0, 0), tint)
-        draw.rectangle((0, 0, W, HEADER_H), fill=(0, 0, 0))
-        draw.rectangle((0, BODY_BOTTOM, W, H), fill=(0, 0, 0))
-        return image
+        """Load the exact uploaded landscape template; never invent a fallback."""
+        template_name = (
+            TEMPLATE_FILES["green"]
+            if event == EventType.TRANSFER
+            else TEMPLATE_FILES["purple"]
+        )
+        template_path = self.branding / template_name
+        if not template_path.is_file():
+            raise FileNotFoundError(
+                f"required FPL VORTEX uploaded template is missing: {template_path}"
+            )
+        with Image.open(template_path) as source:
+            source = source.convert("RGB")
+            if source.width <= 0 or source.height <= 0:
+                raise ValueError(f"invalid uploaded FPL VORTEX template: {template_path}")
+            return ImageOps.fit(
+                source,
+                CANVAS,
+                method=Image.Resampling.LANCZOS,
+                centering=(0.5, 0.5),
+            )
 
     def _header(self, image: Image.Image, decision: VerificationDecision) -> None:
         style = STYLES[decision.event_type]
