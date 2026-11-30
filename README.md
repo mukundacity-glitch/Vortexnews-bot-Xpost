@@ -26,8 +26,7 @@ kits are resolved from official FPL/Premier League assets only.
 The renderer uses the owner's uploaded landscape purple and green templates
 from `assets/branding/` as the actual post backgrounds. The lion mark, Premier
 League mark and social footer remain part of the supplied artwork; dynamic
-verified content is drawn only in the open centre area. The vertical template
-is reserved for vertical video/cover outputs. Player portraits, team badges and
+verified content is drawn only in the open centre area. The vertical template is retained for future vertical video/cover rendering; current live X cards use the landscape templates. Player portraits, team badges and
 kits use official FPL/Premier League assets only; if an asset cannot be
 verified, the image slot is left empty rather than filled with a third-party
 photo.
@@ -72,39 +71,12 @@ live publisher. A poll with no qualifying change creates no post.
 - X delivery must be confirmed with a real post ID before a post is reported
   as published. Authentication failures still require refreshed X cookies.
 
-### FPL deadline press-conference round-up
+### Press-conference and transfer coverage
 
-The former external press-conference round-up is not part of the live FPL-only
-publisher. The public FPL API does not provide complete manager press-conference
-quotes, so no press-conference post is created unless that data becomes available
-from the official FPL API itself:
-
-- source = the verified PremierLeague.com combined press-conference article only
-- content = one 3840×2160 reference-template graphic with latest news, key
-  quotes, manager notes and **every extracted manager update** (up to all 20
-  Premier League clubs); there is no Top-5 filter or hidden “more updates” row
-- the normal 20-minute news workflow cannot publish press conferences early;
-  this deadline workflow is the sole live owner of the combined round-up
-- normal verification, source-domain checks, duplicate suppression, daily/hourly
-  limits and X cooldowns remain mandatory
-- manual dispatch can bypass the time window with `force=true`, but it cannot
-  bypass verification or duplicate protection
-
-Required GitHub Actions secrets for X posting:
-
-```text
-X_POST_AUTH_TOKEN
-X_POST_CT0_TOKEN
-```
-
-If you prefer maintaining only one X cookie pair, the bot will fall back to:
-
-```text
-X_AUTH_TOKEN
-X_CT0_TOKEN
-```
-
-when the `X_POST_*` secrets are absent.
+The live publisher intentionally does not post transfer rumours or manager
+press-conference quotes. The public FPL API does not provide a complete,
+authoritative feed for those categories. No separate external press-conference
+workflow is active in this FPL-only publishing path.
 
 ## Architecture
 
