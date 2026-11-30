@@ -7,12 +7,19 @@ verification functions to enforce data integrity across the bot's logic.
 """
 
 import json
+import os
 import urllib.request
 import re
 import unicodedata
 from pathlib import Path
 from datetime import datetime, timezone
 from src.constants import CLUB_ALIASES
+
+
+try:
+    FPL_CACHE_TTL_SECONDS = max(60, int(os.getenv("FPL_CACHE_TTL_SECONDS", "1800")))
+except ValueError:
+    FPL_CACHE_TTL_SECONDS = 1800
 
 
 def _strip(s: str) -> str:
@@ -66,7 +73,7 @@ def fetch_fpl_data() -> dict | None:
     """
     cache = Path("data/fpl_cache.json")
     now = datetime.now(timezone.utc).timestamp()
-    if cache.exists() and now - cache.stat().st_mtime < 86400:
+    if cache.exists() and now - cache.stat().st_mtime < FPL_CACHE_TTL_SECONDS:
         try:
             data = json.loads(cache.read_text(encoding="utf-8"))
             if _valid_fpl_payload(data):
