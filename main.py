@@ -2512,14 +2512,8 @@ DRAFTS_FOLDER = "fpl_drafts"
 # Posting order when there's a queue — PLAYER news goes out first so the most
 # valuable stories are live before any cap/cooldown could ever bite.
 # Injuries and transfers lead; manager/contract news is lowest.
-EVENT_PRIORITY = {
-    "injury": 0, "transfer": 1, "loan": 1, "loan_option": 1,
-    "suspension": 2, "press_conference": 2, "manager": 3, "renewal": 4, "stay": 4,
-}
-ALL_LIVE_POST_EVENT_NAMES = frozenset({
-    "transfer", "loan", "loan_option", "injury", "suspension", "press_conference",
-    "renewal",
-})
+EVENT_PRIORITY = {"injury": 0, "suspension": 1}
+ALL_LIVE_POST_EVENT_NAMES = frozenset({"injury", "suspension"})
 
 
 def _parse_live_event_scope(raw: str | None) -> frozenset[str]:
@@ -2943,10 +2937,9 @@ async def main(post: bool = True):
 
         print(f"\n[BOT] {len(drafts)} item(s) prepared — evaluating for live post…")
 
-        # V2-authorized stories may be either first-party CONFIRMED or the
-        # separate tier-one REPORTED transfer lane. Legacy rumours still have no
-        # automated route. REVIEW-tier stories are held and re-verified on the
-        # next scheduled run.
+        # Only first-party FPL API injury and suspension updates are eligible.
+        # No transfer, press-conference, manager or third-party story can enter
+        # the live publishing queue.
         def _conf_ok(d):
             return (
                 d.get("_v2_verified") is True
@@ -2962,12 +2955,11 @@ async def main(post: bool = True):
             print(f"[BOT] {len(held)} story(ies) need more corroboration (confidence "
                   f"75-89) — held, will re-verify automatically on the next run.")
         if non_target:
-            print(f"[BOT] {len(non_target)} confirmed non-target story(ies) skipped "
-                  f"(live scope is transfer / injury / suspension / press conference only).")
+            print(f"[BOT] {len(non_target)} story(ies) outside the FPL API injury/suspension scope were skipped.")
 
         if not postable:
             status["no_post_reason"] = status["no_post_reason"] or "no_confirmed_target_stories_after_post_filters"
-            print("[BOT] No confirmed/reported transfer, injury, suspension, or press-conference stories cleared all gates this run.")
+            print("[BOT] No new verified FPL injury or suspension updates cleared all gates this run.")
             return
 
         # ROUND-ROBIN CATEGORY SELECTION: a straight priority sort always puts
