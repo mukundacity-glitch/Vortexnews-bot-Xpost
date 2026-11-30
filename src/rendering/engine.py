@@ -7,6 +7,7 @@ only from verified facts in a VerificationDecision.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from hashlib import sha256
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional, Sequence
@@ -92,7 +93,7 @@ class MasterGraphicRenderer:
         if decision.event_type not in STYLES:
             raise ValueError(f"unsupported graphic category: {decision.event_type.value}")
 
-        image = self._base(decision.event_type)
+        image = self._base(decision)
         self._header(image, decision)
         self._footer(image, decision)
         if decision.event_type == EventType.PRESS_CONFERENCE:
@@ -108,8 +109,26 @@ class MasterGraphicRenderer:
 
     # ── Fixed master framework ──────────────────────────────────────────
 
-    def _base(self, event: EventType) -> Image.Image:
+    def _base(self, decision: VerificationDecision) -> Image.Image:
+        event = decision.event_type
         style = STYLES[event]
+        # Keep the category's banner colour, but rotate the stadium atmosphere
+        # for each distinct verified story so consecutive posts do not look identical.
+        atmosphere_palette = (
+            (0, 78, 38),       # emerald
+            (54, 18, 112),     # purple
+            (8, 48, 118),      # electric blue
+            (112, 12, 20),     # crimson
+            (92, 62, 0),       # gold
+            (0, 76, 86),       # cyan
+        )
+        facts_key = "|".join(
+            f"{key}:{decision.verified_facts.get(key, '')}"
+            for key in sorted(decision.verified_facts)
+        )
+        rotation_key = f"{event.value}|{facts_key}"
+        palette_index = int(sha256(rotation_key.encode("utf-8")).hexdigest()[:8], 16) % len(atmosphere_palette)
+        atmosphere = atmosphere_palette[palette_index]
         image = Image.new("RGB", CANVAS, (0, 0, 0))
         body_box = (0, BODY_TOP, W, BODY_BOTTOM)
         texture_path = self.branding / "stadium_texture.jpg"
@@ -121,9 +140,9 @@ class MasterGraphicRenderer:
         draw = ImageDraw.Draw(image)
 
         # Category atmosphere and a right-side dark image stage.
-        tint = Image.new("RGBA", CANVAS, (*style.atmosphere, 0))
+        tint = Image.new("RGBA", CANVAS, (*atmosphere, 0))
         td = ImageDraw.Draw(tint)
-        td.rectangle(body_box, fill=(*style.atmosphere, 92))
+        td.rectangle(body_box, fill=(*atmosphere, 92))
         for x in range(W):
             alpha = int(20 + 170 * (x / W) ** 1.8)
             td.line((x, BODY_TOP, x, BODY_BOTTOM), fill=(0, 0, 0, alpha))
