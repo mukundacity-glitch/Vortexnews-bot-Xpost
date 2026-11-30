@@ -138,7 +138,7 @@ class VerifiedPostRenderer:
             take = "Wait for stronger confirmation before making an FPL move."
 
         description = [
-            f"🚨 FPL TRANSFER UPDATE — {self._cap(player, 42)}",
+            f"🚨 REPORTED TRANSFER — {self._cap(player, 42)}",
             f"{self._cap(origin, 38)} → {self._cap(destination, 38)}",
             self._cap(deal, 92),
             f"Status: {status}",
