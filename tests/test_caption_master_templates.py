@@ -84,7 +84,7 @@ def test_reported_transfer_template_exact():
         )
     )
     assert text == (
-        "🚨 FPL TRANSFER UPDATE — Gerónimo Rulli\n"
+        "🚨 REPORTED TRANSFER — Gerónimo Rulli\n"
         "Marseille → Man City\n"
         "Deal — Permanent | Contract 2030\n"
         "Status: COMPLETED\n"
@@ -107,7 +107,7 @@ def test_official_transfer_uses_completed_status_and_three_hashtags():
             source_ids=["club.chelsea"],
         )
     )
-    assert text.splitlines()[0] == "🚨 FPL TRANSFER UPDATE — Dynamic Player"
+    assert text.splitlines()[0] == "🚨 REPORTED TRANSFER — Dynamic Player"
     assert "Status: COMPLETED" in text
     assert "Deal — Permanent" in text
     assert "Arsenal → Chelsea" in text
@@ -166,7 +166,7 @@ def test_suspension_template_exact():
         "Arsenal | Red card\n"
         "Status: SUSPENDED\n"
         "\n"
-        "Check your squad before the deadline.\n"
+        "Review your FPL squad before the deadline.\n"
         "#FPL #FPLSuspension #Arsenal"
     )
 
