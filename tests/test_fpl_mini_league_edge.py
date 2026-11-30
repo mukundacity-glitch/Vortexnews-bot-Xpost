@@ -96,7 +96,7 @@ class EdgeTests(unittest.TestCase):
     def test_mini_league_lane_uses_the_exact_owner_master_artwork_and_palette(self) -> None:
         self.assertEqual(
             edge.MASTER_ARTWORK,
-            Path("assets/branding/file_00000000086c81f9a74e655be7455c0c.png"),
+            (edge.ROOT / "assets/branding/file_00000000086c81f9a74e655be7455c0c.png").resolve(),
         )
         self.assertEqual(edge.DEEP_PURPLE, (55, 0, 60))
         self.assertEqual(edge.CYAN, (4, 245, 255))
