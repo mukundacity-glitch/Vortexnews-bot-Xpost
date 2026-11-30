@@ -2419,8 +2419,22 @@ async def scrape(data, fpl=None, verification_runtime=None):
     if fpl is None:
         fpl = fetch_fpl_data()
 
-    rss_items, health = fetch_configured_news(runtime)
+    # FPL VORTEX news policy: the official FPL bootstrap API is the
+    # only permitted news source. Do not call RSS, Google News, club discovery,
+    # FotMob or social-feed collectors from this publishing path.
     fpl_items = fetch_fpl_injury_news(fpl)
+    rss_items = []
+    health = {
+        "feeds_total": 1,
+        "feeds_succeeded": 1 if fpl is not None else 0,
+        "feeds_failed": 0 if fpl is not None else 1,
+        "fail_ratio": 0.0 if fpl is not None else 1.0,
+        "fotmob_items": 0,
+        "fotmob_items_within_48h": 0,
+        "failures": [] if fpl is not None else [{"feed_id": "official.fpl.bootstrap", "error": "FPL API/cache unavailable"}],
+        "at": datetime.now(timezone.utc).isoformat(),
+        "source_policy": "official_fpl_api_only",
+    }
     for item in fpl_items:
         item.update({
             "title": item.get("text", ""),
@@ -2439,7 +2453,7 @@ async def scrape(data, fpl=None, verification_runtime=None):
     items = rss_items + fpl_items
     data["last_read_health"] = health
     print(
-        f"  [V2-READ] {len(rss_items)} RSS/social + {len(fpl_items)} structured FPL items; "
+        f"  [V2-READ] {len(fpl_items)} official FPL API items; "
         f"FotMob fresh={health.get('fotmob_items_within_48h', 0)}/"
         f"{health.get('fotmob_items', 0)}; "
         f"{health['feeds_failed']}/{health['feeds_total']} feeds failed"
