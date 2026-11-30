@@ -68,12 +68,10 @@ STYLES = {
     EventType.PRESS_CONFERENCE: Style("PRESS CONFERENCE", CYAN, DEEP_PURPLE),
 }
 
-# These are the owner's exact uploaded master backgrounds already stored in
-# assets/branding. X cards use the two landscape files; the portrait template
-# is reserved for vertical video/cover outputs.
+# All landscape graphics use the same owner-supplied purple master artwork.
+# The separate portrait asset is reserved for explicitly requested vertical outputs.
 TEMPLATE_FILES = {
     "purple": "file_00000000086c81f9a74e655be7455c0c.png",
-    "green": "file_000000000bac81f99f529f38efcd282a.png",
     "vertical": "file_00000000b91c81f988b5b91392830b48.png",
 }
 
