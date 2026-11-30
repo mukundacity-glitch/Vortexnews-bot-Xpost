@@ -295,12 +295,11 @@ def resolve_player_image(
     *,
     fpl_data: Optional[dict] = None,
 ) -> tuple[Optional[Image.Image], str]:
-    """Resolve only approved player-card assets in a fixed fallback order.
+    """Resolve player-card images from official FPL assets only.
 
-    Official FPL portrait comes first. FotMob is used only when the verified
-    decision supplies its player ID. The final fallback is the official FPL
-    team kit. The renderer uses contain-fitting, so each native image keeps
-    its aspect ratio with no crop or stretch.
+    The real FPL player portrait is preferred. If it is unavailable, the
+    verified current-team FPL shirt is used; no third-party player image is
+    substituted. Native image proportions are preserved by the renderer.
     """
     data = _fpl_data(fpl_data)
 
@@ -365,11 +364,7 @@ def resolve_club_logo(
         if image:
             return image
 
-    if str(provider_id or "").isdigit():
-        return _download_image(
-            f"https://images.fotmob.com/image_resources/logo/teamlogo/{provider_id}.png",
-            _safe_name("fotmob_badge", provider_id),
-        )
+    # No third-party badge fallback: use an FPL badge or leave the slot empty.
     return None
 
 
