@@ -237,7 +237,7 @@ def run() -> dict:
             ]
             report["families"].append(status(
                 "C) Five FPL Picks player comparison", "BLOCKED",
-                "Live FPL comparison candidates selected, but the approved uploaded comparison template and exact logo/footer assets are not present in this repository runtime; no graphic or post caption was created.",
+                "Live FPL comparison candidates selected, but the existing FPLVORTEX brand backgrounds are not yet wired into a Task 2 comparison renderer, and the report-specific comparison layout is not implemented; no graphic or post caption was created.",
             ))
         else:
             report["families"].append(status(
@@ -254,7 +254,7 @@ def run() -> dict:
                 report["details"]["solio"] = normalized
                 report["families"].append(status(
                     "D) Projected Goals, Clean Sheets & FDR", "BLOCKED",
-                    "Solio data matched its explicit schema, but the supplied portrait template and exact brand raster assets are unavailable; values are retained for a future validated renderer, not published.",
+                    "Solio data matched its explicit schema, but the existing FPLVORTEX portrait background is not yet wired into a Task 2 projection renderer; values are retained for a future validated renderer, not published.",
                 ))
             else:
                 report["families"].append(status(
