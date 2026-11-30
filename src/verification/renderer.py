@@ -361,6 +361,8 @@ def required(facts: Dict[str, object], key: str) -> object:
 
 
 def twitter_weight(text: str) -> int:
-    urls = re.findall(r"https?://\S+", text)
-    stripped = re.sub(r"https?://\S+", "", text)
-    return len(stripped) + 23 * len(urls)
+    """Conservative X weight: URLs cost 23; non-BMP code points cost 2."""
+    urls = re.findall(r"https?://\\S+", text)
+    stripped = re.sub(r"https?://\\S+", "", text)
+    character_weight = sum(2 if ord(char) > 0xFFFF else 1 for char in stripped)
+    return character_weight + 23 * len(urls)
