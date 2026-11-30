@@ -138,7 +138,7 @@ class VerifiedPostRenderer:
             take = "Wait for stronger confirmation before making an FPL move."
 
         description = [
-            f"🚨 REPORTED TRANSFER — {self._cap(player, 42)}",
+            f"🚨 FPL TRANSFER UPDATE — {self._cap(player, 42)}",
             f"{self._cap(origin, 38)} → {self._cap(destination, 38)}",
             self._cap(deal, 92),
             f"Status: {status}",
@@ -147,7 +147,7 @@ class VerifiedPostRenderer:
         return self._finish_transfer_template(
             decision,
             description,
-            self._hashtags("#TransferNews", destination or origin),
+            self._hashtags("#FPLTransfers", destination or origin),
         )
 
     def _render_suspension_template(self, decision: VerificationDecision) -> str:
@@ -176,15 +176,15 @@ class VerifiedPostRenderer:
             context += f" – {self._cap(facts['suspension_length'], 34)}"
 
         description = [
-            f"⛔ SUSPENSION UPDATE — {self._cap(player, 42)}",
+            f"⛔ FPL SUSPENSION UPDATE — {self._cap(player, 42)}",
             self._cap(context, 104),
             f"Status: {status}",
-            "Check your squad before the deadline.",
+            "Review your FPL squad before the deadline.",
         ]
         return self._finish_fixed_template(
             decision,
             description,
-            self._hashtags("#SuspensionNews", club),
+            self._hashtags("#FPLSuspension", club),
         )
 
     def _render_injury_template(self, decision: VerificationDecision) -> str:
@@ -196,18 +196,18 @@ class VerifiedPostRenderer:
         injury, return_text = injury_display_parts(facts)
         status = injury_display_status(facts)
         description = [
-            f"🚑 INJURY UPDATE — {self._cap(player, 42)}",
+            f"🚑 FPL INJURY UPDATE — {self._cap(player, 42)}",
             self._cap(
                 f"{club} | {injury} – {return_text}",
                 112,
             ),
             f"Status: {status}",
-            "Monitor for more news if you own him.",
+            "Check your FPL squad before the deadline.",
         ]
         return self._finish_fixed_template(
             decision,
             description,
-            self._hashtags("#InjuryNews", club),
+            self._hashtags("#FPLInjuryNews", club),
         )
 
     def _render_press_template(self, decision: VerificationDecision) -> str:
@@ -224,18 +224,18 @@ class VerifiedPostRenderer:
             status = "REPORTED"
 
         description = [
-            f"🎙️ PRESS CONFERENCE — {self._cap(speaker, 42)}",
+            f"🎙️ FPL TEAM NEWS — {self._cap(speaker, 42)}",
             self._cap(
                 f"{club} | {update}",
                 min(112, self.max_optional_fact_chars),
             ),
             f"Status: {status}",
-            "Use the update when planning your next FPL move.",
+            "Factor this into your next FPL deadline decision.",
         ]
         return self._finish_fixed_template(
             decision,
             description,
-            self._hashtags("#PressConference", club),
+            self._hashtags("#FPLTeamNews", club),
         )
 
     @staticmethod
@@ -288,7 +288,7 @@ class VerifiedPostRenderer:
             )
 
         minima = {0: 32, 1: 24, 2: 18, 4: 28}
-        while twitter_weight(rendered()) > self.limit:
+        while len(rendered()) > self.limit or twitter_weight(rendered()) > self.limit:
             candidates = [
                 (len(body[index]) - minimum, index, minimum)
                 for index, minimum in minima.items()
@@ -305,6 +305,8 @@ class VerifiedPostRenderer:
         lines = result.splitlines()
         if len(lines) != 7 or lines[4] != "":
             raise RenderingError("fixed transfer caption structure changed during fitting")
+        if len(result) > self.limit or twitter_weight(result) > self.limit:
+            raise RenderingError("caption exceeds the 280-character X limit")
         decision.rendered_text = result
         return result
 
@@ -328,7 +330,7 @@ class VerifiedPostRenderer:
         # Only prose is elastic. Status, spacer and the three approved hashtags
         # are never removed or rewritten by the fitter.
         minima = {1: 34, 3: 28, 0: 32}
-        while twitter_weight(rendered()) > self.limit:
+        while len(rendered()) > self.limit or twitter_weight(rendered()) > self.limit:
             candidates = [
                 (len(body[index]) - minimum, index, minimum)
                 for index, minimum in minima.items()
@@ -345,6 +347,8 @@ class VerifiedPostRenderer:
         lines = result.splitlines()
         if len(lines) != 6 or lines[3] != "":
             raise RenderingError("fixed caption structure changed during fitting")
+        if len(result) > self.limit or twitter_weight(result) > self.limit:
+            raise RenderingError("caption exceeds the 280-character X limit")
         decision.rendered_text = result
         return result
 
