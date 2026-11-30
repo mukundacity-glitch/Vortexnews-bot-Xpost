@@ -25,13 +25,14 @@ def test_positive_cap_treats_zero_and_negative_as_unlimited():
     assert main._cap_label(7) == "7"
 
 
-def test_live_event_scope_is_transfer_injury_suspension_only():
-    assert main._live_event_allowed({"event": "transfer"}) is True
-    assert main._live_event_allowed({"event": "loan"}) is True
+def test_live_event_scope_is_limited_to_fpl_api_availability_news():
     assert main._live_event_allowed({"event": "injury"}) is True
     assert main._live_event_allowed({"event": "suspension"}) is True
+    assert main._live_event_allowed({"event": "transfer"}) is False
+    assert main._live_event_allowed({"event": "loan"}) is False
+    assert main._live_event_allowed({"event": "press_conference"}) is False
     assert main._live_event_allowed({"event": "manager"}) is False
-    assert main._live_event_allowed({"event": "renewal"}) is True
+    assert main._live_event_allowed({"event": "renewal"}) is False
     assert main._live_event_allowed({"event": "official_statement"}) is False
 
 
