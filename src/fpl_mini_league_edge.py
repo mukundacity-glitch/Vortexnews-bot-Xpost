@@ -342,7 +342,7 @@ def create_graphic(snapshot: dict[str, Any], post: dict[str, Any], destination: 
         {"type": "input_text", "text": "Inspect this finished FPL graphic. Approve only if every "
          "headline, decision, qualifier and supporting line matches the supplied text, nothing is "
          "cut off or overlapping, all text is readable on mobile, the supplied player identities "
-         "match the portraits, and the top-left original FPL VORTEX logo is visible. Text to check: "
+         "match the portraits, and the supplied FPL VORTEX brand identity is faithfully retained. Text to check: "
          + json.dumps(post, ensure_ascii=False) + "\nPlayer identities: " + identities},
         {"type": "input_image", "image_url": "data:image/png;base64," +
          base64.b64encode(image_path.read_bytes()).decode("ascii")},
