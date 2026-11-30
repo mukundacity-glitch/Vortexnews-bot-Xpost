@@ -84,13 +84,13 @@ def test_reported_transfer_template_exact():
         )
     )
     assert text == (
-        "🚨 REPORTED TRANSFER — Gerónimo Rulli\n"
+        "🚨 FPL TRANSFER UPDATE — Gerónimo Rulli\n"
         "Marseille → Man City\n"
         "Deal — Permanent | Contract 2030\n"
         "Status: COMPLETED\n"
         "\n"
         "Check the FPL impact before making your next transfer.\n"
-        "#FPL #TransferNews #ManCity"
+        "#FPL #FPLTransfers #ManCity"
     )
 
 
