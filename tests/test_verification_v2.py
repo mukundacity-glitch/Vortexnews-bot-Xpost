@@ -412,7 +412,7 @@ def test_official_structured_fpl_injury_publishes(runtime):
     )
     decision = runtime.verify_observations([obs])
     assert decision.decision == DecisionType.PUBLISH, decision.reasons
-    assert "🚑 INJURY UPDATE — Danny Welbeck" in decision.rendered_text
+    assert "🚑 FPL INJURY UPDATE — Danny Welbeck" in decision.rendered_text
     assert "Brighton | Hamstring injury – Expected back 15 August" in decision.rendered_text
     assert "Status: RETURNING" in decision.rendered_text
     assert "#FPL #InjuryNews #Brighton" in decision.rendered_text
