@@ -16,6 +16,9 @@ from PIL import Image, ImageDraw, ImageEnhance, ImageOps
 from src.verification.models import EventType, VerificationDecision
 from src.verification.reported_transfer_gate import is_reported_transfer, reported_status_label
 from src.verification.source_registry import SourceRegistry
+from .brand import (
+    BLACK, CORAL, CYAN, DEEP_PURPLE, GOLD, MINT, MUTED, PURPLE, WHITE,
+)
 from .assets import (
     identity_safe_portrait,
     resolve_club_logo,
@@ -46,14 +49,8 @@ from .layout import (
 )
 
 W, H = CANVAS
-CYAN = (35, 225, 239)
-WHITE = (248, 250, 255)
-MUTED = (190, 193, 207)
-BLACK = (0, 0, 0)
-GOLD = (255, 211, 51)
-MAGENTA = (245, 68, 211)
-LIME = (92, 236, 75)
-CORAL = (255, 102, 78)
+MAGENTA = PURPLE
+LIME = MINT
 
 
 @dataclass(frozen=True)
@@ -65,10 +62,10 @@ class Style:
 
 
 STYLES = {
-    EventType.TRANSFER: Style("TRANSFER NEWS", (25, 202, 53), (30, 0, 42)),
-    EventType.INJURY: Style("INJURY NEWS", (232, 10, 18), (110, 0, 0), "INJURED"),
-    EventType.SUSPENSION: Style("SUSPENSION NEWS", (244, 197, 30), (60, 5, 62), "SUSPENDED"),
-    EventType.PRESS_CONFERENCE: Style("PRESS CONFERENCE", (123, 38, 238), (20, 18, 120)),
+    EventType.TRANSFER: Style("TRANSFER NEWS", MINT, DEEP_PURPLE),
+    EventType.INJURY: Style("INJURY NEWS", CORAL, DEEP_PURPLE, "INJURED"),
+    EventType.SUSPENSION: Style("SUSPENSION NEWS", GOLD, DEEP_PURPLE, "SUSPENDED"),
+    EventType.PRESS_CONFERENCE: Style("PRESS CONFERENCE", CYAN, DEEP_PURPLE),
 }
 
 # These are the owner's exact uploaded master backgrounds already stored in
@@ -119,11 +116,9 @@ class MasterGraphicRenderer:
 
     def _base(self, event: EventType) -> Image.Image:
         """Load the exact uploaded landscape template; never invent a fallback."""
-        template_name = (
-            TEMPLATE_FILES["green"]
-            if event == EventType.TRANSFER
-            else TEMPLATE_FILES["purple"]
-        )
+        # One approved owner-supplied master artwork anchors every category.
+        # Category-specific accents are applied only to data panels and labels.
+        template_name = TEMPLATE_FILES["purple"]
         template_path = self.branding / template_name
         if not template_path.is_file():
             raise FileNotFoundError(
@@ -179,7 +174,7 @@ class MasterGraphicRenderer:
         # strip.  At phone size the previous 22px minimum became ~4px and was
         # unreadable.  Every footer value now stays at the 9px mobile target.
         zones = [0, 1260, 2320, W]
-        colors = [(246, 213, 33), (35, 225, 239), (92, 236, 75)]
+        colors = [GOLD, CYAN, MINT]
         for index in range(3):
             x1, x2 = zones[index], zones[index+1]
             draw.polygon([(x1, top), (x2+45, top), (x2, H), (x1, H)], fill=(4, 5, 12), outline=colors[index])
