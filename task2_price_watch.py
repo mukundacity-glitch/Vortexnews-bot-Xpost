@@ -336,8 +336,8 @@ def run() -> dict:
 
     if state_error:
         report = blocked_report(observed_at, state_error)
-    elif not isinstance(bootstrap, dict) or not isinstance(bootstrap.get("elements"), list):
-        reason = boot_error or "Official FPL bootstrap payload missing required elements."
+    elif not isinstance(bootstrap, dict) or not isinstance(bootstrap.get("elements"), list) or not bootstrap.get("elements"):
+        reason = boot_error or "Official FPL bootstrap payload is missing its player list or returned an empty player list."
         report = blocked_report(observed_at, reason)
     else:
         elements = bootstrap["elements"]
@@ -368,11 +368,11 @@ def run() -> dict:
                 f"Only {len(picks)} eligible distinct-club candidates passed the availability, minutes and position gates; five are required.",
             ))
 
-        if fixture_error or not isinstance(fixtures, list):
+        if fixture_error or not isinstance(fixtures, list) or not fixtures:
             report["families"].append(status(
                 "D) Projected Goals, Clean Sheets & FDR",
                 "BLOCKED",
-                fixture_error or "Official FPL fixtures response is not a list.",
+                fixture_error or "Official FPL fixtures response is not a non-empty list.",
             ))
         else:
             solio, solio_error = fetch_json(SOLIO_URL)
@@ -380,9 +380,12 @@ def run() -> dict:
                 int(event["id"]) for event in (current, next_event)
                 if isinstance(event, dict) and str(event.get("id", "")).isdigit()
             }
-            normalized, schema_error = normalize_solio(
-                solio, observed_at=observed_at, expected_gameweeks=expected_gws or None
-            )
+            if not expected_gws:
+                normalized, schema_error = None, "Official FPL event list did not identify a current or upcoming Gameweek."
+            else:
+                normalized, schema_error = normalize_solio(
+                    solio, observed_at=observed_at, expected_gameweeks=expected_gws
+                )
             if normalized:
                 report["details"]["solio"] = normalized
                 report["families"].append(status(
