@@ -103,3 +103,112 @@ def test_only_structured_official_fpl_claims_can_enrich_live_history():
     assert _is_fpl_api_claim(api_claim)
     assert not _is_fpl_api_claim(rss_claim)
     assert not _is_fpl_api_claim(legacy_fpl_claim)
+
+
+
+def test_live_card_rejects_non_fpl_authority(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    from src.verification.card import create_verified_card, RenderingAuthorizationError
+    from src.verification.models import EventType
+
+    decision = SimpleNamespace(
+        may_publish=True,
+        authority_source_ids=["media.example"],
+        source_ids=["media.example"],
+        event_type=EventType.INJURY,
+        verified_facts={"subject_name": "Example Player", "club_name": "Arsenal"},
+    )
+    try:
+        create_verified_card(decision, None, tmp_path / "blocked.png")
+    except RenderingAuthorizationError as exc:
+        assert "only official FPL API" in str(exc)
+    else:
+        raise AssertionError("non-FPL authority must never produce a live card")
+
+
+def test_live_card_rejects_event_types_not_supported_by_fpl_news(tmp_path):
+    from types import SimpleNamespace
+    from src.verification.card import create_verified_card, RenderingAuthorizationError
+    from src.verification.models import EventType
+
+    decision = SimpleNamespace(
+        may_publish=True,
+        authority_source_ids=["official.fpl"],
+        source_ids=["official.fpl"],
+        event_type=EventType.TRANSFER,
+        verified_facts={"subject_name": "Example Player", "club_name": "Arsenal"},
+    )
+    try:
+        create_verified_card(decision, None, tmp_path / "blocked.png")
+    except RenderingAuthorizationError as exc:
+        assert "not supported by FPL API news" in str(exc)
+    else:
+        raise AssertionError("FPL API must not be used to claim transfer news")
+
+
+def test_live_card_requires_fpl_portrait_and_current_team_crest(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    from PIL import Image
+    import src.verification.card as card
+    from src.verification.models import EventType
+
+    fpl_data = {"teams": [{"id": 1, "code": 1, "name": "Arsenal"}],
+                "elements": [{"id": 10, "code": 1010, "first_name": "Example",
+                              "second_name": "Player", "team": 1}]}
+    portrait = Image.new("RGBA", (250, 250))
+    crest = Image.new("RGBA", (100, 100))
+    monkeypatch.setattr(card, "_fpl_data", lambda value: fpl_data)
+    monkeypatch.setattr(card, "resolve_player_metadata", lambda subject, fpl_data: {
+        "club_name": "Arsenal"
+    })
+    monkeypatch.setattr(card, "resolve_player_image", lambda *a, **k: (portrait, "FPL API"))
+    monkeypatch.setattr(card, "resolve_club_logo", lambda *a, **k: crest)
+
+    class Renderer:
+        def __init__(self, *args, **kwargs):
+            pass
+        def render(self, decision, output_path):
+            return str(output_path)
+
+    monkeypatch.setattr(card, "MasterGraphicRenderer", Renderer)
+    decision = SimpleNamespace(
+        may_publish=True,
+        authority_source_ids=["official.fpl"],
+        source_ids=["official.fpl"],
+        event_type=EventType.INJURY,
+        verified_facts={"subject_name": "Example Player", "club_name": "Arsenal"},
+    )
+    assert card.create_verified_card(decision, None, tmp_path / "approved.png",
+                                     fpl_data=fpl_data).endswith("approved.png")
+
+
+def test_live_card_fails_closed_when_player_portrait_is_missing(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    from PIL import Image
+    import src.verification.card as card
+    from src.verification.card import RenderingAuthorizationError
+    from src.verification.models import EventType
+
+    fpl_data = {"teams": [{"id": 1, "code": 1, "name": "Arsenal"}],
+                "elements": [{"id": 10, "code": 1010, "first_name": "Example",
+                              "second_name": "Player", "team": 1}]}
+    monkeypatch.setattr(card, "_fpl_data", lambda value: fpl_data)
+    monkeypatch.setattr(card, "resolve_player_metadata", lambda subject, fpl_data: {
+        "club_name": "Arsenal"
+    })
+    monkeypatch.setattr(card, "resolve_player_image", lambda *a, **k: (None, ""))
+    monkeypatch.setattr(card, "resolve_club_logo", lambda *a, **k: Image.new("RGBA", (100, 100)))
+    decision = SimpleNamespace(
+        may_publish=True,
+        authority_source_ids=["official.fpl"],
+        source_ids=["official.fpl"],
+        event_type=EventType.INJURY,
+        verified_facts={"subject_name": "Example Player", "club_name": "Arsenal"},
+    )
+    try:
+        card.create_verified_card(decision, None, tmp_path / "blocked.png",
+                                  fpl_data=fpl_data)
+    except RenderingAuthorizationError as exc:
+        assert "player portrait unavailable" in str(exc)
+    else:
+        raise AssertionError("missing portrait must block publication")
