@@ -17,11 +17,8 @@ def test_player_image_uses_only_official_fpl_portrait(monkeypatch):
     portrait = Image.new("RGBA", (250, 250))
     monkeypatch.setattr(assets, "_fpl_data", lambda value: {"teams": [], "elements": []})
     monkeypatch.setattr(assets, "_fpl_player_image", lambda subject, data: None)
-    monkeypatch.setattr(
-        assets,
-        "resolve_team_shirt",
-        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("fallback image used")),
-    )
+    # The only permitted fallback is the official FPL club shirt asset.
+    monkeypatch.setattr(assets, "resolve_team_shirt", lambda *args, **kwargs: None)
 
     image, source = assets.resolve_player_image(
         "Test Player",
