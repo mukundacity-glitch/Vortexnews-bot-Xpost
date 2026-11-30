@@ -37,3 +37,30 @@ def test_player_image_uses_only_official_fpl_portrait(monkeypatch):
     )
     assert image is portrait
     assert source == "FPL API"
+
+
+
+def test_unavailable_status_is_not_automatically_called_an_injury():
+    from main import fetch_fpl_injury_news
+
+    payload = {
+        "teams": [{"id": 1, "name": "Arsenal", "short_name": "ARS"}],
+        "elements": [
+            {
+                "id": 1, "code": 111, "first_name": "Player", "second_name": "One",
+                "team": 1, "status": "u", "news": "Not selected for the squad.",
+                "news_added": "2026-11-30T10:00:00Z",
+                "chance_of_playing_this_round": None,
+            },
+            {
+                "id": 2, "code": 222, "first_name": "Player", "second_name": "Two",
+                "team": 1, "status": "u", "news": "Out with a hamstring injury.",
+                "news_added": "2026-11-30T10:00:00Z",
+                "chance_of_playing_this_round": 0,
+            },
+        ],
+    }
+    rows = fetch_fpl_injury_news(payload)
+    assert len(rows) == 1
+    assert rows[0]["_fpl_pre_built"]["player"] == "Player Two"
+    assert rows[0]["_fpl_pre_built"]["event"] == "injury"
