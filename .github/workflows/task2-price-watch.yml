@@ -7,6 +7,12 @@ on:
   schedule:
     - cron: "0 0 * * *"
   workflow_dispatch: {}
+  pull_request:
+    paths:
+      - "task2_price_watch.py"
+      - "tests/test_task2_price_watch.py"
+      - ".github/workflows/task2-price-watch.yml"
+      - "requirements.txt"
 
 permissions:
   contents: write
@@ -16,7 +22,23 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  test:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Run full regression suite
+        run: python -m pytest -q
+
   task2:
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
