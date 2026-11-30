@@ -1,9 +1,8 @@
-name: 01 - Football News Bot
+name: 01 - Official FPL Availability Bot
 
-# Near real-time confirmed-news monitor.
+# Near real-time official FPL player availability monitor.
 # GitHub scheduling is best-effort; Python owns freshness, deduplication and
-# posting limits. The publication engine remains fail-closed and will never
-# publish an unverified event.
+# posting limits. Only verified FPL API injury/suspension news can be posted.
 on:
   schedule:
     - cron: "*/20 * * * *"
@@ -168,7 +167,7 @@ jobs:
           git config user.email "bot@users.noreply.github.com"
           git add data/posted_news.json 2>/dev/null || true
           git add posted_news.json fpl_player_state.json 2>/dev/null || true
-          git add           if git diff --cached --quiet; then
+          if git diff --cached --quiet; then
             echo "No state changes to commit."
           else
             git commit -m "update bot state [skip ci]"
