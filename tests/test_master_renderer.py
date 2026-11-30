@@ -7,6 +7,7 @@ import pytest
 from PIL import Image, ImageStat
 
 from src.rendering import CANVAS, MasterGraphicRenderer
+from src.rendering.engine import TEMPLATE_FILES
 from src.verification.card import create_verified_card
 from src.verification.models import (
     DecisionType, EventStatus, EventType, GateResult, GateState,
@@ -159,6 +160,9 @@ def test_reference_and_brand_assets_exist():
         Path("assets/branding/fpl_vortex_full.png"),
         Path("assets/branding/premier_league.png"),
         Path("assets/branding/stadium_texture.jpg"),
+        Path("assets/branding/" + TEMPLATE_FILES["purple"]),
+        Path("assets/branding/" + TEMPLATE_FILES["green"]),
+        Path("assets/branding/" + TEMPLATE_FILES["vertical"]),
     ):
         assert path.exists()
 
@@ -189,3 +193,28 @@ def test_transfer_logo_rule_coordinates_are_fixed():
     assert "(55, 24, 320, 325)" in source
     assert "(3440, 28, 3745, 325)" in source
     assert "club_from_name" in source and "club_to_name" in source
+
+
+
+@pytest.mark.parametrize(
+    "event,template_key",
+    [
+        (EventType.INJURY, "purple"),
+        (EventType.SUSPENSION, "purple"),
+        (EventType.PRESS_CONFERENCE, "purple"),
+        (EventType.TRANSFER, "green"),
+    ],
+)
+def test_uploaded_owner_template_is_the_actual_graphic_background(
+    sources, event, template_key,
+):
+    from PIL import ImageOps
+
+    path = Path("assets/branding") / TEMPLATE_FILES[template_key]
+    with Image.open(path) as source:
+        expected = ImageOps.fit(
+            source.convert("RGB"), CANVAS,
+            method=Image.Resampling.LANCZOS, centering=(0.5, 0.5),
+        )
+    actual = MasterGraphicRenderer(sources)._base(event)
+    assert actual.tobytes() == expected.tobytes()
