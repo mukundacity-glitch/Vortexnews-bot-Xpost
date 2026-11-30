@@ -212,3 +212,12 @@ def test_live_card_fails_closed_when_player_portrait_is_missing(monkeypatch, tmp
         assert "player portrait unavailable" in str(exc)
     else:
         raise AssertionError("missing portrait must block publication")
+
+
+
+def test_club_crest_requires_current_fpl_team_record(monkeypatch):
+    monkeypatch.setattr(assets, "_fpl_data", lambda value: {
+        "teams": [], "elements": [{"id": 1}],
+    })
+    monkeypatch.setattr(assets, "_download_image", lambda *args, **kwargs: None)
+    assert assets.resolve_club_logo("Arsenal", fpl_data={"teams": [], "elements": []}) is None
