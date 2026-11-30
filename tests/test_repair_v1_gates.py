@@ -132,13 +132,19 @@ def test_publication_window_matches_the_stated_72_hour_policy():
         "the legacy and V2 freshness windows must agree"
 
 
-# ── Finding 1: the schedule asks for what GitHub can deliver ────────────
+# ── Workflow parking: automatic and manual execution stay disabled ──────
 
-def test_workflow_schedule_and_switches():
+def test_workflow_is_parked_without_schedule_or_push_triggers():
+    """The owner requested that content discovery and posting be paused until
+    separate posting workflows are designed. Keep manual dispatch available,
+    but never restore the recurring cron or push-triggered execution here."""
     wf = Path(".github/workflows/bot.yml").read_text()
-    assert 'cron: "*/20 * * * *"' in wf
-    assert "DRY_RUN: ${{ vars.DRY_RUN || 'false' }}" in wf, "DRY_RUN must be flippable without a code edit"
-    # Unchanged guarantees that were already correct — pinned so a future edit
-    # cannot quietly drop them.
+    assert "workflow_dispatch:" in wf
+    assert 'cron: "*/20 * * * *"' not in wf
+    assert "push:" not in wf
+    assert "schedule:" not in wf
+    assert "if: ${{ false }}" in wf, "the bot job must remain explicitly disabled"
+    assert "DRY_RUN: ${{ vars.DRY_RUN || 'false' }}" in wf
+    # Keep the workflow's serialisation and permission guarantees.
     assert "concurrency:" in wf and "cancel-in-progress: false" in wf
     assert "contents: write" in wf
