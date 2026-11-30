@@ -58,9 +58,22 @@ def test_unavailable_status_is_not_automatically_called_an_injury():
                 "news_added": "2026-11-30T10:00:00Z",
                 "chance_of_playing_this_round": 0,
             },
+            {
+                "id": 3, "code": 333, "first_name": "Player", "second_name": "Three",
+                "team": 1, "status": "d", "news": "Could be assessed before the match.",
+                "news_added": "2026-11-30T10:00:00Z",
+                "chance_of_playing_this_round": 50,
+            },
+            {
+                "id": 4, "code": 444, "first_name": "Player", "second_name": "Four",
+                "team": 1, "status": "d", "news": "Doubt with a calf injury.",
+                "news_added": "2026-11-30T10:00:00Z",
+                "chance_of_playing_this_round": 50,
+            },
         ],
     }
     rows = fetch_fpl_injury_news(payload)
-    assert len(rows) == 1
-    assert rows[0]["_fpl_pre_built"]["player"] == "Player Two"
-    assert rows[0]["_fpl_pre_built"]["event"] == "injury"
+    assert [row["_fpl_pre_built"]["player"] for row in rows] == [
+        "Player Two", "Player Four",
+    ]
+    assert all(row["_fpl_pre_built"]["event"] == "injury" for row in rows)
