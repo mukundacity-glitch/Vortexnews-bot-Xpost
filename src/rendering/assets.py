@@ -304,11 +304,16 @@ def resolve_player_image(
     """
     data = _fpl_data(fpl_data)
 
-    # Only use the official Premier League player portrait identified by
-    # the player's FPL element code. Never substitute a third-party portrait.
+    # Only use official FPL/Premier League assets. Prefer the real player
+    # portrait; if it is missing, use the verified FPL club shirt rather than
+    # an unrelated third-party photograph.
     image = _fpl_player_image(subject, data)
     if image:
-        return image, "Official Premier League / FPL"
+        return image, "FPL API"
+
+    shirt = resolve_team_shirt(subject, facts, fpl_data=data)
+    if shirt:
+        return shirt, "FPL team kit"
     return None, ""
 
 def identity_safe_portrait(image: Image.Image, source: str) -> Image.Image:
