@@ -24,7 +24,8 @@ BLACK = (10, 7, 14)
 CORAL = (255, 105, 120)           # availability / injury semantic accent
 PANEL = (12, 8, 18)
 
-MASTER_ARTWORK = Path("assets/branding/file_00000000086c81f9a74e655be7455c0c.png")
+REPO_ROOT = Path(__file__).resolve().parents[2]
+MASTER_ARTWORK = REPO_ROOT / "assets/branding/file_00000000086c81f9a74e655be7455c0c.png"
 
 
 def load_master_artwork() -> Image.Image:
