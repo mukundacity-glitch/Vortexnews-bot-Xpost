@@ -304,22 +304,11 @@ def resolve_player_image(
     """
     data = _fpl_data(fpl_data)
 
+    # Only use the official Premier League player portrait identified by
+    # the player's FPL element code. Never substitute a third-party portrait.
     image = _fpl_player_image(subject, data)
     if image:
-        return image, "FPL API"
-
-    provider_id = facts.get("provider_player_id")
-    if str(provider_id or "").isdigit():
-        image = _download_image(
-            f"https://images.fotmob.com/image_resources/playerimages/{provider_id}.png",
-            _safe_name("fotmob_player", provider_id),
-        )
-        if image:
-            return image, "FotMob"
-
-    shirt = resolve_team_shirt(subject, facts, fpl_data=data)
-    if shirt:
-        return shirt, "FPL team kit"
+        return image, "Official Premier League / FPL"
     return None, ""
 
 def identity_safe_portrait(image: Image.Image, source: str) -> Image.Image:
