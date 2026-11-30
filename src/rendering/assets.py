@@ -59,7 +59,7 @@ def _fpl_data(value: Optional[dict]) -> Optional[dict]:
 
 
 def _club_terms(club_name: str) -> set[str]:
-    """Return normalized aliases that identify one verified club."""
+    """Normalise FPL club aliases for legacy identity checks; no network access."""
     wanted = _norm(club_name)
     if not wanted:
         return set()
@@ -72,11 +72,11 @@ def _club_terms(club_name: str) -> set[str]:
             for alias, target in CLUB_ALIASES.items()
             if target == canonical
         )
-    # Very short aliases create false positives in prose/image metadata.
     return {term for term in terms if len(term) >= 4}
 
 
 def _mentions_club(text: object, club_name: str) -> bool:
+    """Check text against FPL's canonical club aliases without external lookup."""
     context = _norm(text)
     return bool(context) and any(term in context for term in _club_terms(club_name))
 
@@ -85,94 +85,7 @@ def _wikipedia_image(
     subject: str,
     expected_club: str = "",
 ) -> Optional[Image.Image]:
-    """Return an identity-matched image, club-grounded when a club is known.
-
-    A player page mentioning the current club is not enough: the selected
-    Wikimedia image metadata must also mention that club.  This prevents an old
-    academy/previous-club portrait from being shown under a current-club card.
-    """
-    try:
-        search = requests.get(
-            "https://en.wikipedia.org/w/api.php",
-            params={
-                "action": "query",
-                "generator": "search",
-                "gsrsearch": f'"{subject}" footballer',
-                "gsrlimit": 4,
-                "prop": "pageimages|description|extracts",
-                "piprop": "name|original",
-                "exintro": 1,
-                "explaintext": 1,
-                "exsentences": 3,
-                "format": "json",
-                "origin": "*",
-            },
-            headers={"User-Agent": "FPLVortexRenderer/1.0"},
-            timeout=12,
-        )
-        search.raise_for_status()
-        pages = (search.json().get("query") or {}).get("pages") or {}
-        target_norm = _norm(subject)
-
-        for page in pages.values():
-            title = str(page.get("title") or "")
-            description = str(page.get("description") or "").casefold()
-            extract = str(page.get("extract") or "")
-            if target_norm not in _norm(title) and _norm(title) not in target_norm:
-                continue
-            if not any(
-                word in description
-                for word in (
-                    "football", "soccer", "goalkeeper", "midfielder",
-                    "defender", "forward", "winger",
-                )
-            ):
-                continue
-
-            if expected_club and not _mentions_club(
-                " ".join((title, description, extract)), expected_club
-            ):
-                continue
-
-            url = ((page.get("original") or {}).get("source"))
-            if expected_club:
-                pageimage = str(page.get("pageimage") or "").strip()
-                if not pageimage:
-                    continue
-                media = requests.get(
-                    "https://en.wikipedia.org/w/api.php",
-                    params={
-                        "action": "query",
-                        "titles": f"File:{pageimage}",
-                        "prop": "imageinfo",
-                        "iiprop": "url|extmetadata",
-                        "format": "json",
-                        "origin": "*",
-                    },
-                    headers={"User-Agent": "FPLVortexRenderer/1.0"},
-                    timeout=12,
-                )
-                media.raise_for_status()
-                media_pages = (media.json().get("query") or {}).get("pages") or {}
-                image_info = next(iter(media_pages.values()), {}).get("imageinfo") or []
-                if not image_info:
-                    continue
-                info = image_info[0]
-                metadata = info.get("extmetadata") or {}
-                metadata_text = " ".join(
-                    str((value or {}).get("value") or "")
-                    for value in metadata.values()
-                    if isinstance(value, dict)
-                )
-                if not _mentions_club(metadata_text, expected_club):
-                    continue
-                url = str(info.get("url") or url or "")
-
-            if url:
-                key = f"{subject}|{expected_club}" if expected_club else subject
-                return _download_image(url, _safe_name("wiki", key))
-    except Exception:
-        return None
+    """Disabled compatibility stub: player portraits must come from FPL only."""
     return None
 
 
@@ -202,72 +115,6 @@ def resolve_player_metadata(subject: str, *, fpl_data: Optional[dict] = None) ->
     team = teams.get(player.get("team")) or {}
     result["club_name"] = team.get("name")
     return {key: value for key, value in result.items() if value not in (None, "")}
-
-
-def _thesportsdb_player_image(
-    subject: str,
-    expected_club: str = "",
-) -> Optional[Image.Image]:
-    """Return an identity-matched footballer image from TheSportsDB."""
-    try:
-        response = requests.get(
-            "https://www.thesportsdb.com/api/v1/json/123/searchplayers.php",
-            params={"p": subject.replace(" ", "_")},
-            headers={"User-Agent": "FPLVortexRenderer/1.0"},
-            timeout=12,
-        )
-        response.raise_for_status()
-        players = response.json().get("player") or []
-        target = _norm(subject)
-
-        for player in players:
-            name = str(player.get("strPlayer") or "")
-            if not name or _norm(name) != target:
-                continue
-            sport = _norm(player.get("strSport"))
-            if sport and sport not in {"soccer", "football"}:
-                continue
-            team = str(player.get("strTeam") or "")
-            if expected_club and team and not _mentions_club(team, expected_club):
-                continue
-
-            for field in ("strCutout", "strThumb", "strFanart1"):
-                url = str(player.get(field) or "").strip()
-                if not url:
-                    continue
-                image = _download_image(
-                    url,
-                    _safe_name("thesportsdb_player", f"{target}|{field}|{url}"),
-                )
-                if image:
-                    return image
-    except Exception:
-        return None
-    return None
-
-
-def _sportsapi_player_image(
-    subject: str,
-    facts: Mapping[str, Any],
-) -> Optional[Image.Image]:
-    """Use SportsAPI Pro only when the card already supplies its athlete ID/version."""
-    athlete_id = facts.get("sportsapi_athlete_id")
-    image_version = facts.get("sportsapi_image_version")
-    if not str(athlete_id or "").isdigit() or not str(image_version or "").isdigit():
-        return None
-
-    try:
-        url = (
-            "https://v1.football.sportsapipro.com/images/athletes/"
-            f"{int(athlete_id)}?imageVersion={int(image_version)}"
-        )
-        image = _download_image(
-            url,
-            _safe_name("sportsapi_player", f"{athlete_id}|{image_version}"),
-        )
-        return image
-    except Exception:
-        return None
 
 
 def _fpl_player_image(
