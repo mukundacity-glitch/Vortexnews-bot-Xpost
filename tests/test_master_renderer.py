@@ -220,18 +220,19 @@ def test_uploaded_owner_template_is_the_actual_graphic_background(
 
 
 
-def test_all_master_renderer_categories_use_the_owner_supplied_purple_artwork():
-    from src.rendering.brand import MASTER_ARTWORK
-    from src.rendering.engine import MasterGraphicRenderer
+def test_tactical_renderer_uses_the_same_owner_supplied_master_artwork():
+    from src.rendering.brand import MASTER_ARTWORK, load_master_artwork
+    from src.rendering.tactical import TacticalGraphicRenderer
 
     assert MASTER_ARTWORK == Path(
         "assets/branding/file_00000000086c81f9a74e655be7455c0c.png"
     )
-    for event in EventType:
-        if event not in (EventType.TRANSFER, EventType.INJURY, EventType.SUSPENSION, EventType.PRESS_CONFERENCE):
-            continue
-        assert TEMPLATE_FILES["purple"] in str(MASTER_ARTWORK)
-        assert MasterGraphicRenderer._base
+    expected = load_master_artwork()
+    actual = TacticalGraphicRenderer()._base()
+    assert actual.size == CANVAS
+    # Header branding remains untouched while the content stage is premium-tinted.
+    assert actual.getpixel((20, 20)) == expected.getpixel((20, 20))
+    assert actual.getpixel((1800, 900)) != expected.getpixel((1800, 900))
 
 
 def test_shared_premium_palette_has_brand_anchor_and_accessible_light_accents():
