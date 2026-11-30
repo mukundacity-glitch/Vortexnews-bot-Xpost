@@ -1958,11 +1958,21 @@ def fetch_fpl_injury_news(fpl_data) -> list:
     status_to_stage = {"d": 2, "i": 3, "u": 3, "n": 3, "s": 4}
     for el in fpl_data.get("elements", []):
         status = el.get("status", "a")
-        if status == "a":
-            continue
         news_text = (el.get("news") or "").strip()
-        if not news_text:
+        if status not in status_to_stage or not news_text:
             continue
+        # FPL statuses "u" (unavailable) and "n" (not in squad) do not
+        # automatically mean injury. Accept them only when the API news itself
+        # contains an explicit medical/fitness cue; otherwise do not guess.
+        if status in {"u", "n"}:
+            evidence = news_text.casefold()
+            medical_cues = (
+                "injur", "illness", "ill", "hamstring", "knee", "ankle",
+                "calf", "groin", "muscle", "surgery", "rehab", "recovery",
+                "fitness", "training", "concussion", "fracture",
+            )
+            if not any(token in evidence for token in medical_cues):
+                continue
         news_added = el.get("news_added") or ""
         if news_added:
             try:
@@ -1980,7 +1990,7 @@ def fetch_fpl_injury_news(fpl_data) -> list:
         )
         chance = el.get("chance_of_playing_this_round")
         event = "suspension" if status == "s" else "injury"
-        stage = status_to_stage.get(status, 2)
+        stage = status_to_stage[status]
         availability_status = None
         if event == "injury":
             evidence = news_text.casefold()
