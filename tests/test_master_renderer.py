@@ -226,7 +226,7 @@ def test_tactical_renderer_uses_the_same_owner_supplied_master_artwork():
 
     assert MASTER_ARTWORK == Path(
         "assets/branding/file_00000000086c81f9a74e655be7455c0c.png"
-    )
+    ).resolve()
     expected = load_master_artwork()
     actual = TacticalGraphicRenderer()._base()
     assert actual.size == CANVAS
