@@ -81,20 +81,27 @@ class EdgeTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 edge.validate_post(post, self.snapshot, set(post["sources"]))
 
-    def test_brand_overlay_is_exactly_1080_square(self) -> None:
+    def test_brand_adaptation_is_exactly_1080_square_without_a_substitute_logo(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            logo = root / "logo.png"
-            Image.new("RGBA", (1536, 768), (0, 200, 0, 255)).save(logo)
             buffer = io.BytesIO()
             Image.new("RGB", (1024, 1024), "white").save(buffer, format="PNG")
             output = root / "graphic.png"
-            edge.brand_image(buffer.getvalue(), logo, output)
+            edge.brand_image(buffer.getvalue(), output)
             with Image.open(output) as result:
                 self.assertEqual(result.size, (1080, 1080))
-                self.assertEqual(result.getpixel((160, 80)), (0, 200, 0))
-                self.assertEqual(result.getpixel((0, 0)), (16, 19, 22))
+                self.assertEqual(result.getpixel((0, 0)), (255, 255, 255))
                 self.assertEqual(result.getpixel((500, 500)), (255, 255, 255))
+
+    def test_mini_league_lane_uses_the_exact_owner_master_artwork_and_palette(self) -> None:
+        self.assertEqual(
+            edge.MASTER_ARTWORK,
+            Path("assets/branding/file_00000000086c81f9a74e655be7455c0c.png"),
+        )
+        self.assertEqual(edge.DEEP_PURPLE, (55, 0, 60))
+        self.assertEqual(edge.CYAN, (4, 245, 255))
+        self.assertEqual(edge.MINT, (0, 255, 135))
+        self.assertEqual(edge.GOLD, (214, 181, 109))
 
     def test_response_refusal_or_incomplete_never_accepted(self) -> None:
         for payload in [{"status": "incomplete"}, {"status": "completed", "output": []}]:
@@ -131,7 +138,7 @@ class EdgeTests(unittest.TestCase):
                 self.assertEqual(operations[-1], "publishing")
                 operations.append("x_request")
                 return "https://x.com/i/web/status/123"
-            with patch.multiple(edge, ROOT=root, OUTPUT=root / "output", LOGO=logo), \
+            with patch.multiple(edge, ROOT=root, OUTPUT=root / "output", MASTER_ARTWORK=logo), \
                  patch.object(edge, "prepare_state", return_value=state), \
                  patch.object(edge, "live_snapshot", return_value=self.snapshot), \
                  patch.object(edge, "create_post", return_value=(self.post, "Research")), \
