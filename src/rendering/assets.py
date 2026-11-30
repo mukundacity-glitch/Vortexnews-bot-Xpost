@@ -58,6 +58,37 @@ def _fpl_data(value: Optional[dict]) -> Optional[dict]:
         return None
 
 
+def _club_terms(club_name: str) -> set[str]:
+    """Normalise FPL club aliases for legacy identity checks; no network access."""
+    wanted = _norm(club_name)
+    if not wanted:
+        return set()
+    canonical = CLUB_ALIASES.get(wanted)
+    terms = {wanted}
+    if canonical:
+        terms.add(_norm(str(canonical).replace("_", " ")))
+        terms.update(
+            _norm(alias)
+            for alias, target in CLUB_ALIASES.items()
+            if target == canonical
+        )
+    return {term for term in terms if len(term) >= 4}
+
+
+def _mentions_club(text: object, club_name: str) -> bool:
+    """Check text against FPL's canonical club aliases without external lookup."""
+    context = _norm(text)
+    return bool(context) and any(term in context for term in _club_terms(club_name))
+
+
+def _wikipedia_image(
+    subject: str,
+    expected_club: str = "",
+) -> Optional[Image.Image]:
+    """Disabled compatibility stub: player portraits must come from FPL only."""
+    return None
+
+
 def resolve_player_metadata(subject: str, *, fpl_data: Optional[dict] = None) -> dict[str, Any]:
     data = _fpl_data(fpl_data)
     if not data:
