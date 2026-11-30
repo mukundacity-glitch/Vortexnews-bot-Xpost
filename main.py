@@ -1967,9 +1967,10 @@ def fetch_fpl_injury_news(fpl_data) -> list:
         if status in {"u", "n"}:
             evidence = news_text.casefold()
             medical_cues = (
-                "injur", "illness", "ill", "hamstring", "knee", "ankle",
-                "calf", "groin", "muscle", "surgery", "rehab", "recovery",
-                "fitness", "training", "concussion", "fracture",
+                "injur", "illness", "hamstring", "knee", "ankle", "calf",
+                "groin", "muscle", "surgery", "rehab", "recovery",
+                "fitness issue", "fitness test", "back in training",
+                "concussion", "fracture",
             )
             if not any(token in evidence for token in medical_cues):
                 continue
