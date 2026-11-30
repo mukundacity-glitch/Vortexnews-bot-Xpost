@@ -258,3 +258,8 @@ def test_extreme_verified_values_keep_fixed_shape_inside_normal_x_limit():
     assert lines[3] == ""
     assert lines[5].startswith("#FPL #FPLTeamNews ")
     assert twitter_weight(text) <= 280
+
+
+
+def test_non_bmp_emoji_uses_two_x_weighted_characters():
+    assert twitter_weight("🚑") == 2
