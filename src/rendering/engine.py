@@ -147,8 +147,8 @@ class MasterGraphicRenderer:
             if lion_path.exists():
                 lion = Image.open(lion_path).convert("RGB")
                 paste_cover(image, lion, (55, 24, 320, 325), rounded=0)
-            draw.text((320, 54), "FPL", font=font(112, "condensed"), fill=(246, 204, 35))
-            draw.text((320, 164), "VORTEX", font=font(126, "condensed"), fill=(90, 224, 42))
+            draw.text((320, 54), "FPL", font=font(112, "condensed"), fill=GOLD)
+            draw.text((320, 164), "VORTEX", font=font(126, "condensed"), fill=MINT)
 
         banner = (1160, 68, 2700, 292)
         draw_angled_banner(draw, banner, style.banner, outline=(255, 255, 255), width=3)
