@@ -36,4 +36,4 @@ def test_player_image_uses_only_official_fpl_portrait(monkeypatch):
         fpl_data={"teams": [], "elements": []},
     )
     assert image is portrait
-    assert source == "Official Premier League / FPL"
+    assert source == "FPL API"
