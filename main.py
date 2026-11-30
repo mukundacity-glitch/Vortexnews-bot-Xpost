@@ -2057,8 +2057,14 @@ def fetch_fpl_injury_news(fpl_data) -> list:
                 availability_status = "OUT"
             if chance is not None:
                 stage = 3 if chance <= 25 else 2
-        tid = "fpl_" + hashlib.md5(
-            f"{el['id']}_{news_text[:40]}".encode()).hexdigest()[:12]
+        # Stable identity uses the complete normalised FPL news text and
+        # availability state. Repeated polling of unchanged API news therefore
+        # cannot create a new post; a genuinely changed FPL update can.
+        stable_news = " ".join(news_text.casefold().split())
+        fingerprint = hashlib.sha256(
+            f"{el['id']}|{status}|{chance}|{stable_news}".encode("utf-8")
+        ).hexdigest()
+        tid = "fpl_" + fingerprint[:24]
         text = f"{player_full}: {news_text}"
         out.append({
             "id": tid,
@@ -2586,68 +2592,10 @@ async def scrape(data, fpl=None, verification_runtime=None):
 
     print(f"  [FOTMOB-PIPELINE] {fotmob_pipeline_stats}")
 
-    # Candidate evidence search can discover an official announcement that was
-    # not present in a configured feed. Every result is still re-extracted by V2.
-    read_client = None
-    if groups and X_AUTH_TOKEN and X_CT0_TOKEN:
-        try:
-            read_client = Client("en-US")
-            read_client.set_cookies({"auth_token": X_AUTH_TOKEN, "ct0": X_CT0_TOKEN})
-        except Exception as exc:
-            print(f"  [V2-X] read client unavailable: {exc}")
-    # Empty subjects cannot be searched. Press conferences have a separate
-    # first-party roundup owner and must not consume the news search budget.
-    search_groups = [group for key, group in sorted(
-        groups.items(), key=lambda pair: collection_priorities[pair[0]]
-    ) if group["representative"].get("player")
-        and not (group["representative"].get("event") == "press_conference"
-                 and "press_conference" not in LIVE_POST_EVENT_NAMES)]
-    search_groups = search_groups[:max(0, int(collection_config["cross_verify_budget"]))]
-    outcomes["cross_verified_groups"] = len(search_groups)
-    for group in search_groups:
-        representative = group["representative"]
-        try:
-            result = await cross_verify(
-                representative,
-                known_sources=group["legacy_sources"],
-                read_client=read_client,
-                source_registry=runtime.sources,
-                entity_registry=runtime.entities,
-            )
-        except Exception as exc:
-            result = {"evidence": [], "log": [f"collector error: {exc}"]}
-        for raw_evidence_item in result.get("evidence", []):
-            evidence_item = raw_evidence_item
-            if official_enrichment_budget > 0:
-                enriched = enrich_official_item(evidence_item, runtime)
-                if enriched.get("metadata", {}).get("official_page_enriched"):
-                    official_enrichment_budget -= 1
-                evidence_item = enriched
-            evidence_text = (
-                evidence_item.get("title", "") + ". " + evidence_item.get("summary", "")
-            ).strip(". ")
-            evidence_story = build_story(evidence_text, fpl)
-            _v2_refine_candidate_hint(evidence_story, evidence_item, runtime)
-            if (
-                evidence_story.get("event") == "press_conference"
-                and _official_premier_league_press_source(evidence_item, runtime)
-                and not evidence_item.get("full_text")
-            ):
-                evidence_item = enrich_official_item(evidence_item, runtime)
-                _v2_refine_candidate_hint(evidence_story, evidence_item, runtime)
-            if (
-                evidence_story.get("event") == "press_conference"
-                and _official_premier_league_press_source(evidence_item, runtime)
-            ):
-                _prepare_premier_league_press_roundup(evidence_story, evidence_item, runtime)
-            evidence_story["created_at"] = evidence_item.get("created_at")
-            evidence_story["source_url"] = evidence_item.get("source_url")
-            group["observations"].append({
-                "document": evidence_item,
-                "legacy_story": evidence_story,
-            })
-        for line in result.get("log", [])[:4]:
-            print(f"             {line}")
+    # FPL-only policy: no X search, RSS, social, press-feed or third-party
+    # enrichment is permitted. Each candidate is verified against the official
+    # FPL API record that produced it.
+    outcomes["cross_verified_groups"] = 0
 
     ready = []
     pending_v2 = data.setdefault("pending_v2", {})
