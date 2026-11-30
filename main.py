@@ -2063,7 +2063,7 @@ def tweet_too_old(created_at, max_days=MAX_TWEET_AGE_DAYS, unknown_is_old=True):
 # Alias mapping so both function name variations work cleanly across your script
 item_too_old = tweet_too_old
 
-async # ── VERIFICATION ENGINE V2 LIVE PIPELINE ─────────────────────────────────
+# ── VERIFICATION ENGINE V2 LIVE PIPELINE ─────────────────────────────────
 def _v2_refine_candidate_hint(story: dict, source_item: dict, runtime) -> None:
     """Replace the legacy default only when V2 finds a grounded event predicate."""
     try:
