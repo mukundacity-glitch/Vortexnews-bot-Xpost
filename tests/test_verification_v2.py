@@ -206,7 +206,7 @@ def test_official_transfer_publishes_and_renders_only_verified_facts(runtime):
     assert "🚨 REPORTED TRANSFER — Danny Welbeck" in decision.rendered_text
     assert "Brighton → Chelsea" in decision.rendered_text
     assert "Status: COMPLETED" in decision.rendered_text
-    assert "#FPL #TransferNews #Chelsea" in decision.rendered_text
+    assert "#FPL #FPLTransfers #Chelsea" in decision.rendered_text
     assert "Verified by" not in decision.rendered_text
     assert len(decision.rendered_text.splitlines()) == 7
     assert "http" not in decision.rendered_text
@@ -415,7 +415,7 @@ def test_official_structured_fpl_injury_publishes(runtime):
     assert "🚑 FPL INJURY UPDATE — Danny Welbeck" in decision.rendered_text
     assert "Brighton | Hamstring injury – Expected back 15 August" in decision.rendered_text
     assert "Status: RETURNING" in decision.rendered_text
-    assert "#FPL #InjuryNews #Brighton" in decision.rendered_text
+    assert "#FPL #FPLInjuryNews #Brighton" in decision.rendered_text
     assert "Verified by" not in decision.rendered_text
     assert len(decision.rendered_text.splitlines()) == 6
     assert "http" not in decision.rendered_text
