@@ -1,0 +1,49 @@
+name: Step 4 Availability Preview
+
+on:
+  pull_request:
+    paths:
+      - "src/availability_roundup.py"
+      - "src/rendering/availability_roundup.py"
+      - "tests/test_availability_roundup.py"
+      - ".github/workflows/availability-preview.yml"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -r requirements.txt
+      - name: Focused tests
+        run: python -m pytest -q tests/test_availability_roundup.py
+      - name: Official FPL dry run (no publishing)
+        run: |
+          mkdir -p artifacts/availability
+          set -o pipefail
+          python -m src.availability_roundup --output artifacts/availability/roundup.png | tee artifacts/availability/caption.txt
+          python - <<'PY'
+          from PIL import Image
+          from pathlib import Path
+          root = Path("artifacts/availability")
+          with Image.open(root / "roundup.png") as image:
+              assert image.format == "PNG" and image.size == (1920, 1080)
+              image.verify()
+          assert (root / "roundup.audit.txt").read_text().strip()
+          assert (root / "caption.txt").read_text().strip()
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: availability-preview-${{ github.run_id }}
+          path: artifacts/availability/
+          if-no-files-found: error
+          retention-days: 7
