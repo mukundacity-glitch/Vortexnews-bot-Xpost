@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       check_market_odds:
-        description: "Read-only live market data check (uses up to 2 credits)"
+        description: "Read-only live FPL, odds and Solio input check (uses up to 2 credits)"
         type: boolean
         default: false
   pull_request:
@@ -39,35 +39,15 @@ jobs:
           python-version: "3.11"
       - name: Install dependencies
         run: pip install -r requirements.txt
-      - name: Export source for offline validation
+      - name: Verify live official, market and reference inputs (migration only)
         if: github.head_ref == 'fix/official-fpl-data-sources' && github.event.pull_request.head.repo.full_name == github.repository
-        run: git archive --format=zip --output="$RUNNER_TEMP/step2-source.zip" HEAD
-      - name: Upload offline validation source
-        if: github.head_ref == 'fix/official-fpl-data-sources' && github.event.pull_request.head.repo.full_name == github.repository
-        uses: actions/upload-artifact@v4
-        with:
-          name: step2-offline-source
-          path: ${{ runner.temp }}/step2-source.zip
-          retention-days: 1
-
+        env:
+          ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
+        run: |
+          python -c "from src.market_odds import load_market_inputs; d=load_market_inputs(); print('Verified gameweek:', d['snapshot']['next_gameweek'], 'Matched fixtures:', len(d['markets']), 'Solio timestamp:', d['solio']['generated_at'])"
       - name: Run full regression suite
         run: python -m pytest -q
-      - name: Set up offline validation Python
-        if: github.head_ref == 'fix/official-fpl-data-sources' && github.event.pull_request.head.repo.full_name == github.repository
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.13"
-      - name: Build dependencies for offline Python 3.13 tests
-        if: github.head_ref == 'fix/official-fpl-data-sources' && github.event.pull_request.head.repo.full_name == github.repository
-        run: |
-          python -m pip wheel --wheel-dir "$RUNNER_TEMP/step2-wheels" -r requirements.txt
-      - name: Upload offline dependencies
-        if: github.head_ref == 'fix/official-fpl-data-sources' && github.event.pull_request.head.repo.full_name == github.repository
-        uses: actions/upload-artifact@v4
-        with:
-          name: step2-offline-dependencies
-          path: ${{ runner.temp }}/step2-wheels
-          retention-days: 1
+
 
   task2:
     if: github.event_name != 'pull_request'
@@ -95,7 +75,7 @@ jobs:
         env:
           ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
         run: |
-          python -c "from src.market_odds import fetch_market_odds; print('Market events:', len(fetch_market_odds()))"
+          python -c "from src.market_odds import load_market_inputs; d=load_market_inputs(); print('Verified gameweek:', d['snapshot']['next_gameweek'], 'Matched fixtures:', len(d['markets']), 'Solio timestamp:', d['solio']['generated_at'])"
 
       - name: Run Task 2 status and data checks
         id: task2
@@ -115,7 +95,10 @@ jobs:
       - name: Persist official price observation
         if: success()
         run: |
-          git add data/task2_state.json data/fpl_match_history.json
+          git add data/fpl_match_history.json
+          if [ -f data/task2_state.json ]; then
+            git add data/task2_state.json
+          fi
           if git diff --cached --quiet; then
             echo "No state changes."
             exit 0
