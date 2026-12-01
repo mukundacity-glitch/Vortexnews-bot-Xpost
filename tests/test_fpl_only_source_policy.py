@@ -274,3 +274,35 @@ def test_market_devig_and_solio_fail_closed():
         check_solio_team_projections(reference, [{**row, "projected_goals": 4}])
     with pytest.raises(ValueError, match="incomplete"):
         check_solio_team_projections(reference, [{**row, "team": "Arsenal"}])
+
+
+def test_local_match_history_is_idempotent_and_preserves_historical_seed(tmp_path):
+    import json
+    import pytest
+    from src.fpl_feed import update_match_history
+
+    path = tmp_path / "history.json"
+    seed = {"2025-26": {"matches": [["2025-08-15", "A", "B", 2, 1]]}}
+    path.write_text(json.dumps({"schema_version": 1, "historical_seasons": seed,
+                                "official_fpl_seasons": {}}))
+    teams = [{"id": i, "code": 100+i, "name": f"Team {i}"} for i in range(1, 21)]
+    bootstrap = {"teams": teams, "elements": [{"id": 1}],
+                 "events": [{"id": 1, "deadline_time": "2026-08-15T10:00:00Z"}]}
+    fixtures = [{"id": i+1, "team_h": 1, "team_a": 2, "finished": False}
+                for i in range(380)]
+    fixtures[0].update(finished=True, event=1, team_h_score=0, team_a_score=0,
+                       kickoff_time="2026-08-15T12:00:00Z")
+    assert update_match_history(bootstrap, fixtures, path)["finished"] == 1
+    saved = path.read_bytes()
+    data = json.loads(saved)
+    assert data["historical_seasons"] == seed
+    assert data["official_fpl_seasons"]["2026-27"]["matches"]["1"]["home_goals"] == 0
+    assert not update_match_history(bootstrap, fixtures, path)["changed"]
+    assert path.read_bytes() == saved
+    fixtures[0]["team_h_score"] = 2
+    assert update_match_history(bootstrap, fixtures, path)["changed"]
+    saved = path.read_bytes()
+    fixtures[0]["finished"] = False
+    with pytest.raises(ValueError, match="omits"):
+        update_match_history(bootstrap, fixtures, path)
+    assert path.read_bytes() == saved
