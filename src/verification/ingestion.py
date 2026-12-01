@@ -394,16 +394,15 @@ def fetch_configured_news(
         except Exception as exc:
             failures.append({"feed_id": feed_def.id, "error": str(exc)[:300]})
 
-    fotmob_items, fotmob_successes, fotmob_failures = _fetch_fotmob_transfers(runtime, seen, fetched_at)
-    items.extend(fotmob_items)
-    successes += fotmob_successes
-    failures.extend(fotmob_failures)
+    # Historical parsing helpers remain available for archived records; never
+    # query FotMob from the live ingestion path.
+    fotmob_items = []
 
     social_items, social_successes, social_failures = _fetch_bluesky(runtime, seen, fetched_at)
     items.extend(social_items)
     successes += social_successes
     failures.extend(social_failures)
-    total = len(feed_definitions) + len(runtime.feeds.social_feeds) + 1
+    total = len(feed_definitions) + len(runtime.feeds.social_feeds)
     fotmob_recent = 0
     for item in fotmob_items:
         try:
