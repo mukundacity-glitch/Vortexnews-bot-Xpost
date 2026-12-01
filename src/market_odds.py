@@ -181,9 +181,15 @@ def match_market_fixtures(snapshot, events, *, now=None):
 
 def fetch_solio_reference(gameweek, *, now=None):
     """Validate the publicly documented Solio Markdown feed before comparison."""
-    now = now or datetime.now(timezone.utc)
-    response = requests.get(SOLIO_URL, timeout=(8, 25))
+    requested_at = now or datetime.now(timezone.utc)
+    # Request a fresh public reference instead of accepting an old CDN copy.
+    response = requests.get(
+        SOLIO_URL, timeout=(8, 25),
+        headers={"Cache-Control": "no-cache", "Pragma": "no-cache"},
+        params={"_": int(requested_at.timestamp())},
+    )
     response.raise_for_status()
+    now = now or datetime.now(timezone.utc)
     body = response.text
     gw = re.search(r"^# FPL Gameweek (\d+) ", body, re.M)
     stamp = re.search(r"^- Generated: (\S+)", body, re.M)
@@ -191,7 +197,7 @@ def fetch_solio_reference(gameweek, *, now=None):
         raise ValueError("Solio gameweek or timestamp missing/mismatched")
     generated = _utc(stamp.group(1))
     if not timedelta(0) <= now - generated <= timedelta(hours=5):
-        raise ValueError("Solio reference is stale")
+        raise ValueError(f"Solio reference is stale or future-dated: generated={generated.isoformat()}, checked={now.isoformat()}")
     return {"gameweek": gameweek, "generated_at": generated.isoformat(),
             "source": "Solio Analytics", "text": body}
 
@@ -247,6 +253,7 @@ def load_market_inputs():
     from src.fpl_feed import fetch_analysis_snapshot
 
     snapshot = fetch_analysis_snapshot()
-    matches = match_market_fixtures(snapshot, fetch_market_odds())
+    # Check the free reference first so a stale reference never spends odds credits.
     reference = fetch_solio_reference(snapshot["next_gameweek"])
+    matches = match_market_fixtures(snapshot, fetch_market_odds())
     return {"snapshot": snapshot, "markets": matches, "solio": reference}
