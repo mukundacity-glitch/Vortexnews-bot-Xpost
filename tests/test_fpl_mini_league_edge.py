@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import copy
 import io
 import json
@@ -102,6 +103,55 @@ class EdgeTests(unittest.TestCase):
         self.assertEqual(edge.CYAN, (4, 245, 255))
         self.assertEqual(edge.MINT, (0, 255, 135))
         self.assertEqual(edge.GOLD, (214, 181, 109))
+
+    def test_graphic_review_compares_master_artwork_and_generated_output_separately(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            master_path = root / "master.png"
+            master_buffer = io.BytesIO()
+            Image.new("RGB", (640, 360), "#37003C").save(master_buffer, format="PNG")
+            master_bytes = master_buffer.getvalue()
+            master_path.write_bytes(master_bytes)
+
+            generated_buffer = io.BytesIO()
+            Image.new("RGB", (1024, 1024), "#04F5FF").save(generated_buffer, format="PNG")
+            generated_bytes = generated_buffer.getvalue()
+            captured = {}
+
+            def fake_review(content, output_schema=None, *, search=False):
+                captured["content"] = content
+                return {"status": "completed", "output": [{
+                    "type": "message",
+                    "content": [{"type": "output_text",
+                                 "text": json.dumps({"approved": True, "reason": "Exact mark retained"})}],
+                }]}
+
+            with patch.object(edge, "MASTER_ARTWORK", master_path), \\
+                 patch.object(edge, "player_references", return_value=([("player-7.png", b"player")], "Player One (Club)")), \\
+                 patch.object(edge, "openai", return_value={"data": [{
+                     "b64_json": base64.b64encode(generated_bytes).decode("ascii")
+                 }]}), \\
+                 patch.object(edge, "model_response", side_effect=fake_review):
+                output = edge.create_graphic(
+                    {"checked_at": "2026-09-30T12:00:00+00:00"},
+                    self.post,
+                    root / "edition",
+                )
+
+            self.assertTrue(output.is_file())
+            review_content = captured["content"]
+            self.assertEqual([item["type"] for item in review_content],
+                             ["input_text", "input_image", "input_image"])
+            self.assertIn("IMAGE 1 is the exact owner-approved", review_content[0]["text"])
+            self.assertIn("reject", review_content[0]["text"].lower())
+            self.assertEqual(
+                review_content[1]["image_url"],
+                "data:image/png;base64," + base64.b64encode(master_bytes).decode("ascii"),
+            )
+            self.assertEqual(
+                review_content[2]["image_url"],
+                "data:image/png;base64," + base64.b64encode(output.read_bytes()).decode("ascii"),
+            )
 
     def test_response_refusal_or_incomplete_never_accepted(self) -> None:
         for payload in [{"status": "incomplete"}, {"status": "completed", "output": []}]:
