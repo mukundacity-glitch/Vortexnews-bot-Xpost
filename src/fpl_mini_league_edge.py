@@ -350,7 +350,7 @@ def create_graphic(snapshot: dict[str, Any], post: dict[str, Any], destination: 
          "headline, decision, qualifier and supporting line matches the supplied text, nothing is cut off or "
          "overlapping, all text is readable on mobile, and the supplied player identities match the portraits. "
          "IMAGE 1 is the master reference, not a second candidate graphic. Text to check: "
-         + json.dumps(post, ensure_ascii=False) + "\\nPlayer identities: " + identities},
+         + json.dumps(post, ensure_ascii=False) + "\nPlayer identities: " + identities},
         {"type": "input_image", "image_url": "data:image/png;base64," +
          base64.b64encode(master_artwork).decode("ascii")},
         {"type": "input_image", "image_url": "data:image/png;base64," +
