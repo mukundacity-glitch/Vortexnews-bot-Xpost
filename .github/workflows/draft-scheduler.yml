@@ -1,0 +1,59 @@
+name: Central FPL draft scheduler
+on:
+  schedule:
+    - cron: '5,25,45 * * * *'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'src/central_scheduler.py'
+      - 'src/xgi_review.py'
+      - 'src/rendering/xgi_review.py'
+      - 'tools/draft_scheduler.py'
+      - 'tests/test_central_scheduler.py'
+      - '.github/workflows/draft-scheduler.yml'
+permissions:
+  contents: write
+concurrency:
+  group: ${{ github.event_name == 'schedule' && 'fpl-vortex-bot' || format('draft-preview-{0}', github.ref) }}
+  cancel-in-progress: false
+jobs:
+  drafts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements.txt
+      - if: github.event_name == 'pull_request'
+        run: python -m pytest -q tests/test_central_scheduler.py tests/test_press_early_preview.py tests/test_players_to_consider.py tests/test_availability_roundup.py tests/test_projected_goals.py
+      - name: Build verified draft reports (no X client)
+        env:
+          ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
+          DRY_RUN: 'true'
+          ENABLE_AUTOPOST: 'false'
+        run: |
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            python -m tools.draft_scheduler --output-dir artifacts/draft-scheduler
+          else
+            python -m tools.draft_scheduler --preview --output-dir artifacts/draft-scheduler
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: verified-drafts-${{ github.run_id }}
+          path: artifacts/draft-scheduler/
+          if-no-files-found: error
+      - name: Persist completed draft receipts and official history
+        if: success() && github.event_name == 'schedule'
+        run: |
+          git config user.name "fpl-vortex-drafts"
+          git config user.email "bot@users.noreply.github.com"
+          git add data/draft_schedule_state.json data/fpl_match_history.json
+          if [ -f data/task2_state.json ]; then git add data/task2_state.json; fi
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: save verified draft receipts and official history [skip ci]"
+            git pull --rebase origin main
+            git push
+          fi

@@ -1,11 +1,9 @@
-name: "02 - FPLVORTEX Price Watch & Projections"
+name: "02 - FPLVORTEX Manual Price Diagnostics"
 
 # GitHub Actions cron is UTC and does not follow US daylight saving time.
 # 00:00 UTC is 7:00 PM ET in standard time and 8:00 PM ET in daylight time.
 # This is a once-daily catch-up run, not an event watcher.
 on:
-  schedule:
-    - cron: "0 0 * * *"
   workflow_dispatch:
     inputs:
       check_market_odds:
@@ -24,7 +22,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: fpl-vortex-task2
+  group: fpl-vortex-bot
   cancel-in-progress: false
 
 jobs:

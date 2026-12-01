@@ -1,0 +1,95 @@
+"""One official-deadline clock for read-only FPL report generation."""
+from datetime import datetime, timedelta, timezone, time
+from zoneinfo import ZoneInfo
+
+from src.market_odds import _utc
+from tools.press_early_preview import select_event, release_target
+
+ET = ZoneInfo("America/New_York")
+PREDEADLINE = ("press", "projected_pre", "players")
+ALL = (*PREDEADLINE, "availability_after", "availability_28h", "projected_after", "xgi", "price")
+
+
+def new_state():
+    return {"schema_version": 1, "done": {}, "observed_finished": {}}
+
+
+def check_state(state):
+    if (state.get("schema_version") != 1 or not isinstance(state.get("done"), dict)
+            or not isinstance(state.get("observed_finished"), dict)):
+        raise ValueError("Invalid draft ledger; refusing reset")
+    return state
+
+
+def _season(snapshot):
+    return min(_utc(e["deadline_time"]) for e in snapshot["bootstrap"]["events"]).date().isoformat()
+
+
+def observe(snapshot, state, now):
+    season = _season(snapshot)
+    for event in snapshot["bootstrap"]["events"]:
+        matches = [f for f in snapshot["fixtures"] if f.get("event") == event["id"]]
+        if event.get("finished") is True and matches and all(f.get("finished") is True for f in matches):
+            state["observed_finished"].setdefault(f"{season}:{event['id']}", now.isoformat())
+
+
+def coverage_ready(snapshot, event, now):
+    """All participating clubs have a fresh FPL news entry. Not conference proof."""
+    clubs = {f[key] for f in snapshot["fixtures"] if str(f.get("event")) == event["event_id"]
+             for key in ("team_h","team_a")}
+    cutoff = max(event["previous"], event["deadline"]-timedelta(hours=72))
+    covered = set()
+    for p in snapshot["bootstrap"]["elements"]:
+        if not p.get("news") or not p.get("news_added"):
+            continue
+        try:
+            stamp = _utc(p["news_added"])
+        except (ValueError, TypeError):
+            continue
+        if cutoff <= stamp <= now:
+            covered.add(p.get("team"))
+    return bool(clubs) and clubs <= covered
+
+
+def plan(snapshot, state, now, *, preview=False):
+    check_state(state)
+    event = select_event(snapshot["bootstrap"], now)
+    season = _season(snapshot)
+    jobs = []
+    def add(kind, key, target, cutoff, gw):
+        if preview or (target <= now < cutoff and key not in state["done"]):
+            jobs.append({"kind": kind, "key": key, "gameweek": gw,
+                         "target": target.isoformat(), "cutoff": cutoff.isoformat()})
+    if event:
+        gw = int(event["event_id"])
+        cutoff = event["deadline"]
+        target = release_target(event)
+        if cutoff-timedelta(hours=72) <= now and coverage_ready(snapshot, event, now):
+            target = min(target, now)
+        # Generate all three as soon as due; future delivery slots do not delay
+        # generation. A missing press result must not suppress the other drafts.
+        for kind in PREDEADLINE:
+            add(kind, f"{season}:gw{gw}:{kind}", target, cutoff, gw)
+        if not preview:
+            prior = state["observed_finished"].get(f"{season}:{gw-1}")
+            if prior:
+                finished = _utc(prior)
+                add("availability_after",f"{season}:gw{gw}:availability_after",
+                    finished+timedelta(hours=1),cutoff,gw)
+                add("projected_after",f"{season}:gw{gw}:projected_after",
+                    finished+timedelta(hours=4),cutoff,gw)
+                add("xgi",f"{season}:gw{gw-1}:xgi",
+                    finished+timedelta(hours=5),cutoff,gw-1)
+            add("availability_28h",f"{season}:gw{gw}:availability_28h",
+                max(event["previous"],cutoff-timedelta(hours=28)),cutoff,gw)
+    if not preview:
+        local = now.astimezone(ET)
+        price_target = datetime.combine(local.date(),time(19),ET)
+        if local < price_target:
+            price_target -= timedelta(days=1)
+        add("price",f"price:{price_target.date().isoformat()}",price_target,
+            price_target+timedelta(days=1),int(event["event_id"]) if event else None)
+    # Pre-deadline reports win resource contention. The same image may serve two
+    # simultaneously due editions; do not issue duplicate market requests.
+    order = {kind:i for i,kind in enumerate(ALL)}
+    return sorted(jobs,key=lambda j:order[j["kind"]])
