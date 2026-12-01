@@ -856,7 +856,7 @@ def test_ornstein_and_athletic_count_as_one_newsroom(runtime):
 
 
 def test_structured_fotmob_completed_transfer_publishes_as_reported(runtime):
-    """A real structured table row may publish, but never as CONFIRMED."""
+    """Third-party structured rows cannot publish under the FPL-only policy."""
     obs = observation(
         title="Danny Welbeck has joined Chelsea from Brighton. FotMob listed the transfer as completed.",
         source_id="media.fotmob",
@@ -869,15 +869,8 @@ def test_structured_fotmob_completed_transfer_publishes_as_reported(runtime):
         "fotmob_row": {"playerId": 10, "name": "Danny Welbeck"},
     }
     decision = runtime.verify_observations([obs])
-    assert decision.decision == DecisionType.PUBLISH, decision.reasons
-    assert decision.may_publish
-    assert decision.authority_kind == "structured_fotmob_reported_transfer"
-    assert decision.authority_source_ids == ["media.fotmob"]
-    assert decision.verified_facts["structured_source"] == "fotmob_transfer_table"
-    assert "REPORTED TRANSFER" in decision.rendered_text
-    assert "CONFIRMED" not in decision.rendered_text
-    assert "Source:" not in decision.rendered_text
-    assert "http" not in decision.rendered_text
+    assert not decision.may_publish
+    assert "media.fotmob" not in decision.authority_source_ids
 
 
 def test_structured_fotmob_lane_uses_its_configured_prior_not_free_text_history(runtime, monkeypatch):
@@ -897,9 +890,8 @@ def test_structured_fotmob_lane_uses_its_configured_prior_not_free_text_history(
         lambda source_id: SimpleNamespace(score=0.1),
     )
     decision = runtime.verify_observations([obs])
-    assert decision.decision == DecisionType.PUBLISH, decision.reasons
-    assert decision.may_publish
-    assert decision.gate("source_reliability").value == pytest.approx(0.9)
+    assert not decision.may_publish
+    assert "media.fotmob" not in decision.authority_source_ids
 
 
 def test_real_fotmob_row_preserves_own_format_and_incoming_player_identity(runtime):
@@ -932,16 +924,8 @@ def test_real_fotmob_row_preserves_own_format_and_incoming_player_identity(runti
         "structured_fotmob_transfer": True, "fotmob_row": row
     }
     decision = runtime.verify_observations([obs])
-    assert decision.decision == DecisionType.PUBLISH, decision.reasons
-    assert decision.may_publish
-    assert decision.verified_facts["subject_name"] == "Gerónimo Rulli"
-    assert decision.verified_facts["club_from_name"] == "Marseille"
-    assert decision.verified_facts["club_to_name"] == "Man City"
-    assert decision.verified_facts["fee"] == "€2m"
-    assert decision.verified_facts["contract_length"] == "Jun 2028"
-    assert decision.verified_facts["market_value"] == "€3.8m"
-    assert "CONFIRMED" not in decision.rendered_text
-    assert "Source:" not in decision.rendered_text
+    assert not decision.may_publish
+    assert "media.fotmob" not in decision.authority_source_ids
 
 
 def test_fotmob_player_id_prevents_shared_given_name_substitution(tmp_path):
@@ -990,20 +974,8 @@ def test_fotmob_player_id_prevents_shared_given_name_substitution(tmp_path):
 
     try:
         decision = rt.verify_observations([obs])
-        assert decision.decision == DecisionType.PUBLISH, decision.reasons
-        assert decision.verified_facts["subject_id"] == "player:fotmob:576165"
-        assert decision.verified_facts["subject_name"] == "Gabriel Jesus"
-        assert decision.verified_facts["provider_player_name"] == "Gabriel Jesus"
-        assert "🚨 REPORTED TRANSFER — Gabriel Jesus" in decision.rendered_text
-        assert "Arsenal → Barcelona" in decision.rendered_text
-        assert "Deal — Permanent" in decision.rendered_text
-        assert "Fee €10m" not in decision.rendered_text
-        assert "Gabriel dos Santos" not in decision.rendered_text
-
-        decision.verified_facts["subject_name"] = "Gabriel dos Santos Magalhães"
-        check = validate_reported_transfer(decision, rt.sources)
-        assert not check.ok
-        assert check.reason == "fotmob_player_name_mismatch"
+        assert not decision.may_publish
+        assert "media.fotmob" not in decision.authority_source_ids
     finally:
         rt.close()
 
@@ -1065,9 +1037,8 @@ def test_current_fotmob_route_ignores_stale_unpublished_destination_claim(runtim
         "fotmob_row": {"playerId": 10, "name": "Danny Welbeck"},
     }
     decision = runtime.verify_observations([current])
-    assert decision.decision == DecisionType.PUBLISH, decision.reasons
-    assert decision.may_publish
-    assert decision.verified_facts["club_to_name"] == "Chelsea"
+    assert not decision.may_publish
+    assert "media.fotmob" not in decision.authority_source_ids
 
 
 def test_structured_fotmob_row_older_than_48_hours_stays_pending(runtime):
@@ -1084,7 +1055,7 @@ def test_structured_fotmob_row_older_than_48_hours_stays_pending(runtime):
     decision = runtime.verify_observations([obs])
     assert decision.decision == DecisionType.PENDING
     assert not decision.may_publish
-    assert "FotMob listing is" in "; ".join(decision.reasons)
+    assert "media.fotmob" not in decision.authority_source_ids
 
 
 def test_fotmob_text_without_structured_table_flag_uses_trusted_news_lane(runtime):
