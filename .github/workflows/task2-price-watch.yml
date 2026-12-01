@@ -39,12 +39,16 @@ jobs:
           python-version: "3.11"
       - name: Install dependencies
         run: pip install -r requirements.txt
-      - name: Validate configured odds key for source migration (read-only)
+      - name: Export source for offline validation
         if: github.head_ref == 'fix/official-fpl-data-sources' && github.event.pull_request.head.repo.full_name == github.repository
-        env:
-          ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
-        run: |
-          python -c "from src.market_odds import fetch_market_odds; print('Market events:', len(fetch_market_odds()))"
+        run: git archive --format=zip --output="$RUNNER_TEMP/step2-source.zip" HEAD
+      - name: Upload offline validation source
+        if: github.head_ref == 'fix/official-fpl-data-sources' && github.event.pull_request.head.repo.full_name == github.repository
+        uses: actions/upload-artifact@v4
+        with:
+          name: step2-offline-source
+          path: ${{ runner.temp }}/step2-source.zip
+          retention-days: 1
 
       - name: Run full regression suite
         run: python -m pytest -q
