@@ -38,3 +38,5 @@ as runtime data. CI renders the existing press template with labelled fixtures.
 A durable cross-run ledger, verified news/crest
 pipeline and final data-driven graphic remain prerequisites for live publishing.
 No live publishing enabled; the other two post adapters are unchanged.
+
+The dry-run renderer reuses the original master graphic, fonts and artwork. It requires official club crests and recent official FPL availability flags for a reported completed conference; absent facts or crests block the preview. The quotes panel explicitly awaits independently verified quotes. The public-data CI job is credential-free and uploads either previews or a skip report.

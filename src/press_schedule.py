@@ -73,7 +73,9 @@ def event_windows(bootstrap, fixtures, *, now, snapshot_id, policy, published=()
                     clubs.append({"fixture_id": fixture["id"], "team_id": team_id,
                                   "status": status,
                                   "scheduled_at_utc": record.get("scheduled_at_utc"),
-                                  "source_url": record.get("source_url")})
+                                  "source_url": record.get("source_url"),
+                                  "schedule_source_url": record.get("schedule_source_url"),
+                                  "actual_start_verified": False})
                     if status == "confirmed" and record.get("scheduled_at_utc"):
                         earliest = max(earliest, parse_time(record["scheduled_at_utc"]))
             adjusted = target

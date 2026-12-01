@@ -14,6 +14,7 @@ from time import sleep
 
 import task2_price_watch as task2
 from src.press_schedule import event_windows
+from src.press_window_preview import render_window
 from src.press_reports import parse_reports, attach_published_times
 import feedparser
 import re
@@ -138,6 +139,16 @@ def locked_run():
     # Price and odds adapters remain blocked as before. The press slots are
     # proposals only, not live reservations or proof of readiness.
     report["schedule"] = press_plan
+    # Render only the due/future window proposals from the same fresh snapshot.
+    # Remove prior-run generated previews before producing new ones.
+    for previous_preview in ROOT.glob("press_*_preview.png"):
+        previous_preview.unlink()
+    eligible = {row["window_id"] for row in press_plan if row["status"] == "preview_only"}
+    report["posts"]["press_conference"]["previews"] = [
+        {"window_id": window["window_id"],
+         **render_window(window, bootstrap, snapshot["observed_at"], policy["timezone"], ROOT)}
+        for window in windows if window["window_id"] in eligible
+    ]
     atomic_json(ROOT / "schedule.json", report)
     return report
 
