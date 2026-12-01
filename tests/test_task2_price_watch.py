@@ -355,11 +355,21 @@ def test_price_post_withholds_output_on_missing_official_media(tmp_path):
     assert not (tmp_path / "price_watch.txt").exists()
 
 
-def test_price_post_rejects_uncalibrated_or_locked_predictions():
-    import pytest
+def test_price_post_uses_observed_transfers_when_predictions_are_unavailable(tmp_path):
+    from PIL import Image
     from src.rendering.price_watch import price_report
     data = official_price_fixture()
     data["elements"][0]["price_change_calibrating"] = True
     data["elements"][1]["price_change_locked_until"] = "2026-12-02T12:00:00Z"
-    with pytest.raises(ValueError, match="No calibrated official"):
-        price_report(data, {}, "2026-12-01T12:00:00Z")
+    observed_at = "2026-12-01T12:00:00Z"
+    report = price_report(data, {}, observed_at)
+    assert report["mode"] == "transfers"
+    assert report["rises"][0]["net_transfers"] == 20000
+    assert report["drops"][0]["net_transfers"] == -5000
+    assert all("target" not in row for row in report["rises"] + report["drops"])
+    media = lambda row: (Image.new("RGBA", (100, 100)), Image.new("RGBA", (100, 100)))
+    post = task2.generate_price_post(data, {}, observed_at, tmp_path, media=media)
+    assert post["mode"] == "transfers"
+    assert "No official price predictions available" in (tmp_path / "price_watch.txt").read_text()
+    with Image.open(post["graphic"]) as image:
+        assert image.size == (1920, 1080)

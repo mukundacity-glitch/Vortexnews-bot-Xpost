@@ -363,9 +363,14 @@ def run() -> dict:
             try:
                 post = generate_price_post(bootstrap, state, observed_at, REPORT_PATH.parent)
                 report["details"]["price_post"] = post
+                price_reason = (
+                    "Official FPL next-update targets and likelihood; predictions are not guaranteed."
+                    if post["mode"] == "predictions"
+                    else "Official FPL gameweek net transfers; no price predictions are available."
+                )
                 report["families"][0] = status("A) Potential Price Changes",
                     "DRAFT READY — NOT PUBLISHED",
-                    "Official FPL next-update targets and likelihood; predictions are not guaranteed.")
+                    price_reason)
                 state["price_snapshot_season"] = post["season"]
             except (ValueError, OSError, KeyError, TypeError) as exc:
                 report["details"]["price_post_error"] = str(exc)
@@ -461,7 +466,7 @@ def generate_price_post(bootstrap, state, observed_at, output_dir, *, media=None
     text = caption(report)
     text_path.write_text(text + "\n", encoding="utf-8")
     print(text)
-    return {"season": report["season"], "graphic": str(graphic),
+    return {"season": report["season"], "mode": report["mode"], "graphic": str(graphic),
             "caption": str(text_path), "confirmed": report["confirmed"],
             "confirmed_comparable": report["confirmed_comparable"]}
 
