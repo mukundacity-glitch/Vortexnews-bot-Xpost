@@ -13,6 +13,10 @@ import os
 from time import sleep
 
 import task2_price_watch as task2
+from src.projected_goals import sideline_rows, market_rows, solio_check, injury_context
+from src.projected_schedule import observe, combined_plan, et
+from src.rendering.projected_goals import render as render_projected, caption as projected_caption
+from src.press_schedule import parse_time
 from src.press_schedule import event_windows
 from src.press_window_preview import render_window
 from src.press_reports import parse_reports, attach_published_times
@@ -64,6 +68,21 @@ def locked_run():
     snapshot = {"observed_at": now.isoformat(), "bootstrap": bootstrap, "fixtures": fixtures}
     solio, solio_error = fetch_with_backoff(task2.SOLIO_URL)
     snapshot["solio"] = solio
+    projection_cfg = json.loads(Path("config/projected_goals.json").read_text())
+    sideline, sideline_error = fetch_with_backoff(projection_cfg["sideline_url"])
+    snapshot["sideline_quant"] = sideline
+    # Raw odds access is explicitly opt-in and never uses a paid service by default.
+    raw_odds = None
+    market_error = "No opt-in free odds API key"
+    if os.getenv("VORTEX_ENABLE_FREE_ODDS") == "true" and os.getenv("ODDS_API_KEY"):
+        try:
+            response = requests.get(projection_cfg["odds_url"], params={"apiKey":os.environ["ODDS_API_KEY"], "regions":"uk","markets":"h2h,totals","oddsFormat":"decimal"}, timeout=15)
+            response.raise_for_status()
+            raw_odds = response.json()
+            market_error = None
+        except (requests.RequestException,ValueError):
+            market_error = "Raw odds request failed (details withheld to protect key)"
+    snapshot["raw_odds"] = raw_odds
     policy = json.loads(Path("config/press_schedule.json").read_text(encoding="utf-8"))
     policy["post_offset_hours"] = float(os.getenv("POST_OFFSET_HOURS", policy["post_offset_hours"]))
     policy["minimum_gap_minutes"] = int(os.getenv("VORTEX_MIN_GAP_MINUTES", policy["minimum_gap_minutes"]))
@@ -128,22 +147,79 @@ def locked_run():
     report["posts"]["press_conference"] = {
         "status": "schedule_preview_only", "windows": windows,
         "reason": "Reported conference completion and published scheduled starts where matched; confirmed graphic facts not connected"}
-    current, upcoming = task2.resolve_gameweeks(bootstrap["events"])
-    gameweeks = {int(e["id"]) for e in (current, upcoming) if e}
-    normalized, reason = (task2.normalize_solio(solio, observed_at=now.isoformat(),
-                                                expected_gameweeks=gameweeks)
-                          if not solio_error and gameweeks else (None, "Missing model or gameweek"))
-    report["posts"]["projected_goals"] = {
-        "status": "blocked", "reason": "No verified market-odds adapter or approved projection renderer",
-        "model_data_available": bool(normalized), "model_validation": reason}
-    # Price and odds adapters remain blocked as before. The press slots are
-    # proposals only, not live reservations or proof of readiness.
-    report["schedule"] = press_plan
+    zone = policy["timezone"]
+    report["observed_at_et"] = et(now,zone)
+    next_event = min((e for e in bootstrap["events"] if e.get("deadline_time")
+                      and parse_time(e["deadline_time"]) > now),
+                     key=lambda e:parse_time(e["deadline_time"]),default=None)
+    data_event = next_event["id"] if next_event else None
+    projection = None
+    errors = []
+    if data_event is not None:
+        if raw_odds is not None:
+            try:
+                projection = market_rows(raw_odds,bootstrap,fixtures,data_event,now,projection_cfg)
+            except (ValueError,KeyError,TypeError):
+                errors.append("Raw odds failed fixture, freshness or market validation")
+        if projection is None:
+            try:
+                projection = sideline_rows(sideline,bootstrap,fixtures,data_event,now,projection_cfg)
+            except (ValueError,KeyError,TypeError):
+                errors.append(sideline_error or "Sideline feed failed validation")
+        if projection:
+            projection = injury_context(projection,bootstrap,projection_cfg)
+            projection["cross_check"] = solio_check(solio,projection,bootstrap,data_event,now,projection_cfg)
+            projection["updated_at_et"] = et(parse_time(projection["updated_at"]),zone)
+    state_path = ROOT / "scheduler.state.json"
+    try:
+        prior = json.loads(state_path.read_text()) if state_path.exists() else {}
+        if not isinstance(prior,dict) or (prior and prior.get("schema_version")!=1):
+            raise ValueError("invalid state")
+        if prior and (not isinstance(prior.get("fixtures"),dict) or not isinstance(prior.get("prices"),dict)
+                      or not isinstance(prior.get("receipts"),list)):
+            raise ValueError("invalid state structure")
+        state, observed_changes = observe(prior,fixtures,{str(k):v["now_cost"] for k,v in prices.items()},now,zone)
+        report["schedule"], report["schedule_reasons"] = combined_plan(
+            bootstrap,fixtures,windows,press_plan,state,now=now,snapshot_id=snapshot_id,
+            policy=policy,cfg=projection_cfg,data_event=data_event if projection else None,changes=observed_changes)
+        if projection:
+            old_projection = prior.get("projection")
+            if old_projection and old_projection.get("source")==projection["source"] and old_projection.get("event")==data_event:
+                old_rows = {x["fixture_id"]:x for x in old_projection["rows"]}
+                projection["movement"] = [{"fixture_id":x["fixture_id"],
+                    "goals_home_delta":x["goals_home"]-old_rows[x["fixture_id"]]["goals_home"],
+                    "goals_away_delta":x["goals_away"]-old_rows[x["fixture_id"]]["goals_away"],
+                    "cs_home_delta":x["cs_home"]-old_rows[x["fixture_id"]]["cs_home"],
+                    "cs_away_delta":x["cs_away"]-old_rows[x["fixture_id"]]["cs_away"]}
+                    for x in projection["rows"] if x["fixture_id"] in old_rows]
+            state["projection"] = {"event":data_event,"source":projection["source"],"rows":projection["rows"],"updated_at_et":projection["updated_at_et"]}
+        atomic_json(state_path,state)
+    except (ValueError,KeyError,TypeError,OSError) as exc:
+        report["schedule"] = []
+        report["schedule_reasons"] = [{"reason":"Invalid scheduler state or input: "+type(exc).__name__}]
+        projection = None
+    report["posts"]["projected_goals"] = {"status":"blocked","errors":errors,
+         "market_error":market_error,"solio_error":solio_error}
+    for old in ROOT.glob("03_projected_goals_clean_sheet_odds_*.png"):
+        old.unlink()
+    if projection:
+        report["posts"]["projected_goals"].update(status="preview_only",data=projection,
+            caption=projected_caption(projection,data_event,zone))
+        if projection["cross_check"].get("large_disagreement"):
+            report["posts"]["projected_goals"]["status"]="blocked_crosscheck_disagreement"
+        else:
+            try:
+                report["posts"]["projected_goals"]["previews"]=render_projected(projection,bootstrap,data_event,zone,ROOT)
+            except (ValueError,OSError,RuntimeError) as exc:
+                for old in ROOT.glob("03_projected_goals_clean_sheet_odds_*.png"):
+                    old.unlink()
+                report["posts"]["projected_goals"].update(status="blocked_graphic",error=str(exc))
+    # Schedule is advisory only. No delivery receipts written by dry runs.
     # Render only the due/future window proposals from the same fresh snapshot.
     # Remove prior-run generated previews before producing new ones.
     for previous_preview in ROOT.glob("press_*_preview.png"):
         previous_preview.unlink()
-    eligible = {row["window_id"] for row in press_plan if row["status"] == "preview_only"}
+    eligible = {row["window_id"] for row in report["schedule"] if row["status"] == "preview_only" and row["post_type"]=="press_conference"}
     report["posts"]["press_conference"]["previews"] = [
         {"window_id": window["window_id"],
          **render_window(window, bootstrap, snapshot["observed_at"], policy["timezone"], ROOT)}
