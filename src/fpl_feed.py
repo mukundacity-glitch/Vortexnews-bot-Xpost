@@ -7,6 +7,7 @@ verification functions to enforce data integrity across the bot's logic.
 """
 
 import json
+import math
 import os
 import urllib.request
 import re
@@ -160,3 +161,77 @@ def is_big_player(player_name: str, fpl_data: dict) -> bool:
         return False
         
     return el.get("now_cost", 0) >= 65 or el.get("total_points", 0) >= 90
+
+
+# Copied from MY-FPL-DATA/dashboard.py (official FPL-only validation and form).
+def num(v):
+    try:
+        n=float(v); return n if math.isfinite(n) else None
+    except (TypeError,ValueError): return None
+
+def validate_live(data,fixtures):
+    nxt=[x for x in data['events'] if x.get('is_next')]; done=[x['id'] for x in data['events'] if x.get('finished')]
+    if len(nxt)!=1 or len(data['teams'])!=20 or len(data['elements'])<100 or len(fixtures)<300: raise ValueError('Incomplete API or ambiguous upcoming GW; prior reports preserved')
+    return nxt[0]['id'],max(done,default=0)
+
+def team_form(teams,fixtures):
+    rows=[]
+    for tid,name in teams.items():
+        games=sorted((f for f in fixtures if f.get('finished') and num(f.get('team_h_score')) is not None and num(f.get('team_a_score')) is not None and tid in (f['team_h'],f['team_a'])),key=lambda f:f.get('kickoff_time') or '',reverse=True)[:5]
+        w=d=l=gf=ga=cs=0
+        for f in games:
+            a,b=(f['team_h_score'],f['team_a_score']) if tid==f['team_h'] else (f['team_a_score'],f['team_h_score']); gf+=a; ga+=b; w+=a>b; d+=a==b; l+=a<b; cs+=b==0
+        rows.append([name,len(games),w,d,l,gf,ga,3*w+d,cs])
+    return [[i+1,*r] for i,r in enumerate(sorted(rows,key=lambda r:(-r[7],-(r[5]-r[6]),-r[5],r[0])))]
+
+# Copied from DO_NOT_DELETE.ipynb, model data collection cell.
+def _season_stage_from_counts(completed_gameweeks, completed_fixtures=0):
+    """Season stage contract used by the model and its validation gate."""
+    completed_gameweeks = max(0, int(completed_gameweeks or 0))
+    completed_fixtures = max(0, int(completed_fixtures or 0))
+    if completed_fixtures == 0:
+        return "PRESEASON"
+    if completed_gameweeks <= 5:
+        return "EARLY_SEASON"
+    if completed_gameweeks >= 25:
+        return "LATE_SEASON"
+    return "IN_SEASON"
+
+
+def fetch_analysis_snapshot():
+    """Fetch fresh official FPL player and fixture data; reject incomplete snapshots.
+
+    Intentionally bypass the publishing registry cache for time-sensitive analysis.
+    No external news provider or Drive dependency.
+    """
+    base = "https://fantasy.premierleague.com/api/"
+
+    def get(endpoint):
+        request = urllib.request.Request(
+            base + endpoint, headers={"User-Agent": "FPLVortexBot/2.0"}
+        )
+        with urllib.request.urlopen(request, timeout=25) as response:
+            return json.loads(response.read().decode("utf-8"))
+
+    bootstrap, fixtures = get("bootstrap-static/"), get("fixtures/")
+    if not _valid_fpl_payload(bootstrap) or not isinstance(fixtures, list):
+        raise ValueError("Incomplete official FPL data")
+    next_gw, last_gw = validate_live(bootstrap, fixtures)
+    teams = {team["id"]: team["name"] for team in bootstrap["teams"]}
+    if len(teams) != 20 or len({p["id"] for p in bootstrap["elements"]}) != len(bootstrap["elements"]):
+        raise ValueError("Duplicate official FPL identities")
+    if any(p["team"] not in teams for p in bootstrap["elements"]):
+        raise ValueError("Unmatched player team")
+    if any(f["team_h"] not in teams or f["team_a"] not in teams for f in fixtures):
+        raise ValueError("Unmatched fixture team")
+    completed = sum(1 for f in fixtures if f.get("finished"))
+    return {
+        "bootstrap": bootstrap,
+        "fixtures": fixtures,
+        "next_gameweek": next_gw,
+        "last_finished_gameweek": last_gw,
+        "season_stage": _season_stage_from_counts(last_gw, completed),
+        "team_form": team_form(teams, fixtures),
+        "source": base,
+        "fetched_at": datetime.now(timezone.utc).isoformat(),
+    }
