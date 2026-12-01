@@ -37,7 +37,7 @@ jobs:
 
       - name: Restore V2 verification database
         if: steps.window.outputs.should_run == 'true'
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: |
             data/verification.sqlite3
@@ -46,21 +46,7 @@ jobs:
           restore-keys: |
             verification-v2-${{ github.repository_id }}-
 
-      - name: Prune old V2 database caches
-        if: steps.window.outputs.should_run == 'true'
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          mapfile -t old_caches < <(
-            gh cache list --repo "${{ github.repository }}" \
-              --key "verification-v2-${{ github.repository_id }}-" \
-              --sort created_at --order desc --json id --jq '.[].id' \
-              | tail -n +6
-          )
-          for id in "${old_caches[@]:-}"; do
-            [ -n "$id" ] && gh cache delete "$id" --repo "${{ github.repository }}" || true
-          done
+      # Retain historical snapshots until a verified replacement exists.
 
       - name: Set up Python
         if: steps.window.outputs.should_run == 'true'
@@ -158,6 +144,35 @@ jobs:
               echo "WARNING: could not push bot state after retries; will re-attempt next run."
             fi
           fi
+
+      - name: Validate verification database before saving
+        id: verify_db
+        if: always() && steps.run.outcome != 'skipped' && steps.window.outputs.should_run == 'true'
+        run: |
+          python - <<'PY'
+          import sqlite3
+          from pathlib import Path
+          path = Path("data/verification.sqlite3")
+          if not path.is_file() or path.stat().st_size == 0:
+              raise SystemExit("::error::Verification database missing; restore historical cache before enabling live posting.")
+          with sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True) as db:
+              if db.execute("PRAGMA quick_check").fetchone() != ("ok",):
+                  raise SystemExit("::error::Verification database integrity check failed.")
+              tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+              if not {"meta", "stories", "decisions", "publications"}.issubset(tables):
+                  raise SystemExit("::error::Verification database schema is incomplete.")
+              if db.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone() != ("1",):
+                  raise SystemExit("::error::Unexpected verification schema version.")
+          print("Verification database is present and passes SQLite and schema checks.")
+          PY
+      - name: Save validated V2 verification database
+        if: always() && steps.verify_db.outcome == 'success'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            data/verification.sqlite3
+            data/posted_news.json
+          key: verification-v2-${{ github.repository_id }}-${{ github.run_id }}
 
       - name: Check X delivery result
         if: always() && steps.run.outcome == 'success'
