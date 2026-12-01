@@ -15,7 +15,7 @@ from .layout import truncate
 SIZE = (1920, 1080)
 PANELS = ((24, 164, 948, 968), (972, 164, 1896, 968))
 ROWS_PER_COLUMN = 6
-STATUS = {"i": "Injured", "d": "Doubt", "s": "Suspended"}
+STATUS = {"i": "Injured", "d": "Doubt", "s": "Suspended", "a": "Available"}
 ARTWORK = MASTER_ARTWORK.with_name("file_000000000bac81f99f529f38efcd282a.png")
 EASTERN = ZoneInfo("America/New_York")
 
@@ -25,7 +25,7 @@ GOLD = "#ffed38"
 MUTED = "#c2c2e3"
 PURPLE = "#b950ff"
 CORAL = "#ff6978"
-STATUS_COLOR = {"i": CORAL, "d": GOLD, "s": CORAL}
+STATUS_COLOR = {"i": CORAL, "d": GOLD, "s": CORAL, "a": "#8ce6ae"}
 
 
 def _timestamp(value):
@@ -36,7 +36,7 @@ def _timestamp(value):
     return result if result.tzinfo is not None else None
 
 
-def press_updates(bootstrap, fixtures, event, now, history_path):
+def press_updates(bootstrap, fixtures, event, now, history_path, *, since=None, limit=ROWS_PER_COLUMN, include_available=False):
     archive = json.loads(Path(history_path).read_text(encoding="utf-8"))
     seasons = archive.get("official_fpl_seasons")
     if archive.get("schema_version") != 1 or not isinstance(seasons, dict):
@@ -72,8 +72,10 @@ def press_updates(bootstrap, fixtures, event, now, history_path):
         updated = _timestamp(player.get("news_added"))
         news = " ".join(str(player.get("news") or "").split())
         team = player.get("team")
-        if (status not in STATUS or team not in opponents or not player.get("web_name")
-                or not news or updated is None or updated > now):
+        if (status not in STATUS or (status == "a" and not include_available)
+                or team not in opponents or not player.get("web_name")
+                or not news or updated is None or updated > now
+                or (since is not None and updated < since)):
             continue
         chance = player.get("chance_of_playing_next_round")
         rows.append({
@@ -84,8 +86,8 @@ def press_updates(bootstrap, fixtures, event, now, history_path):
         })
     rows.sort(key=lambda row: (row["updated"], -row["id"]), reverse=True)
     return (
-        [row for row in rows if row["status"] != "d"][:ROWS_PER_COLUMN],
-        [row for row in rows if row["status"] == "d"][:ROWS_PER_COLUMN],
+        [row for row in rows if row["status"] != "d"][:limit],
+        [row for row in rows if row["status"] == "d"][:limit],
     )
 
 
@@ -138,7 +140,7 @@ def _body_lines(draw, text, face, width):
     return [truncate(draw, " ".join(current), face, width)]
 
 
-def render_press_preview(event, columns, observed_at, destination):
+def render_press_preview(event, columns, observed_at, destination, *, team_news_only=False, page=None):
     image = _broadcast_canvas()
     with Image.open(ARTWORK) as artwork:
         artwork = ImageOps.fit(artwork.convert("RGB"), SIZE, Image.Resampling.LANCZOS)
@@ -146,10 +148,11 @@ def render_press_preview(event, columns, observed_at, destination):
             image.paste(artwork.crop(box), box[:2])
     draw = ImageDraw.Draw(image)
     _card(draw, (710, 14, 1563, 111), 24, strong=True, banner=True)
-    draw.text((1136, 35), "PRESS CONFERENCE", anchor="mt",
-              font=_font(57, bold=True, italic=True), fill=WHITE)
+    draw.text((1136, 35), "PRE-DEADLINE TEAM NEWS" if team_news_only else "PRESS CONFERENCE", anchor="mt",
+              font=_font(43 if team_news_only else 57, bold=True, italic=True), fill=WHITE)
     stamp = observed_at.astimezone(EASTERN).strftime("%d %b %Y • %I:%M %p ET")
-    draw.text((1136, 126), f"GW{event['event_id']}  •  OFFICIAL FPL  •  {stamp}",
+    page_text = f"  •  {page}" if page else ""
+    draw.text((1136, 126), f"GW{event['event_id']}  •  OFFICIAL FPL  •  {stamp}{page_text}",
               anchor="mt", font=_font(22, bold=True), fill=GOLD)
     draw.line((16, 151, 1904, 151), fill="#8e44ff", width=3)
 
