@@ -65,36 +65,6 @@ def test_price_change_comparison_uses_saved_official_price_only():
     assert snapshot["7"]["now_cost"] == 76
 
 
-def test_five_picks_are_available_ranked_and_one_per_club():
-    players = []
-    for player_id in range(1, 8):
-        players.append({
-            "id": player_id,
-            "web_name": f"Player {player_id}",
-            "team": 1 if player_id < 3 else player_id,
-            "status": "a",
-            "minutes": 900,
-            "element_type": (player_id % 4) + 1,
-            "now_cost": 60 + player_id,
-            "form": str(10 - player_id),
-            "points_per_game": "5.0",
-            "ep_next": "4.0",
-            "total_points": 80,
-        })
-    picks = task2.pick_five_players(players)
-    assert len(picks) == 5
-    assert len({p["team"] for p in picks}) == 5
-    assert picks[0]["selection_score"] >= picks[-1]["selection_score"]
-
-
-def test_five_picks_reject_unavailable_or_low_minutes_players():
-    players = [
-        {"id": 1, "team": 1, "status": "i", "minutes": 900, "element_type": 3, "now_cost": 70},
-        {"id": 2, "team": 2, "status": "a", "minutes": 90, "element_type": 3, "now_cost": 70},
-    ]
-    assert task2.pick_five_players(players) == []
-
-
 def test_solio_rejects_unrecognised_or_untimestamped_payloads():
     result, error = task2.normalize_solio({"teams": [], "updated": "today"})
     assert result is None
@@ -214,7 +184,7 @@ def test_state_save_requires_aware_timestamp_and_supported_schema(tmp_path, monk
 
 
 
-def test_run_creates_first_baseline_and_always_reports_four_families(tmp_path, monkeypatch):
+def test_run_creates_first_baseline_and_always_reports_three_families(tmp_path, monkeypatch):
     state_path = tmp_path / "task2_state.json"
     report_path = tmp_path / "status.json"
     monkeypatch.setattr(task2, "STATE_PATH", state_path)
@@ -248,9 +218,9 @@ def test_run_creates_first_baseline_and_always_reports_four_families(tmp_path, m
     report = task2.run()
 
     assert report["all_families_reported"] is True
-    assert len(report["families"]) == 4
+    assert len(report["families"]) == 3
     assert report["details"]["live_gameweek"] == 14
-    assert len(report["details"]["five_fpl_picks"]) == 5
+    assert "five_fpl_picks" not in report["details"]
     saved = json.loads(state_path.read_text(encoding="utf-8"))
     assert saved["schema_version"] == task2.STATE_SCHEMA_VERSION
     assert saved["price_snapshot"]["1"]["now_cost"] == 61
@@ -272,7 +242,7 @@ def test_run_does_not_overwrite_corrupt_history(tmp_path, monkeypatch):
 
     report = task2.run()
 
-    assert len(report["families"]) == 4
+    assert len(report["families"]) == 3
     assert all(family["status"] == "BLOCKED" for family in report["families"])
     assert state_path.read_text(encoding="utf-8") == original
     assert report_path.exists()
@@ -289,6 +259,6 @@ def test_run_rejects_empty_official_player_list(tmp_path, monkeypatch):
 
     report = task2.run()
 
-    assert len(report["families"]) == 4
+    assert len(report["families"]) == 3
     assert all(family["status"] == "BLOCKED" for family in report["families"])
     assert not (tmp_path / "state.json").exists()

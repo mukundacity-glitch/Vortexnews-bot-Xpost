@@ -41,33 +41,3 @@ jobs:
           path: queue/dryrun/02_press_conference_fixture.png
           if-no-files-found: error
 
-  backup-tag:
-    # One-time recovery tag, only on the specifically authorized cleanup branch.
-    if: github.event_name == 'push' && github.ref == 'refs/heads/cleanup/three-post-central-scheduler'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: write
-    concurrency:
-      group: vortex-approved-backup-tag
-      cancel-in-progress: false
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - name: Preserve the exact pre-cleanup main revision
-        shell: bash
-        run: |
-          set -euo pipefail
-          sha=dbd0a27dcb06f9f2d3d5df0a2f1a549369a2c404
-          tag=backup/pre-three-post-cleanup-20261201
-          git fetch origin refs/heads/backup/pre-three-post-cleanup-20261201
-          test "$(git rev-parse FETCH_HEAD)" = "$sha"
-          existing=$(git ls-remote --refs origin "refs/tags/$tag" | cut -f1)
-          if [ -n "$existing" ]; then
-            test "$existing" = "$sha"
-          else
-            git tag "$tag" "$sha"
-            git push origin "refs/tags/$tag"
-          fi
-          test "$(git ls-remote --refs origin "refs/tags/$tag" | cut -f1)" = "$sha"

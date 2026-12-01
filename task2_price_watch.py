@@ -1,4 +1,4 @@
-"""Task 2: fail-closed FPL price watch, five-player shortlist and fixture projections.
+"""Task 2: fail-closed FPL price watch, and fixture projections.
 
 Official FPL facts are kept separate from third-party forecasts. This module
 never publishes. Corrupt history, stale model data and missing integrations
@@ -192,56 +192,6 @@ def price_families(
     return confirmed, [potential_status, confirmed_status], snapshot
 
 
-def pick_five_players(elements: list[dict]) -> list[dict]:
-    """Rank five available, established players from live FPL fields, one per club."""
-    eligible = []
-    for player in elements:
-        if not isinstance(player, dict) or player.get("status") != "a":
-            continue
-        if type(player.get("minutes")) is not int or player["minutes"] < 180:
-            continue
-        if player.get("element_type") not in (1, 2, 3, 4):
-            continue
-        if type(player.get("now_cost")) is not int or player["now_cost"] <= 0:
-            continue
-        if player.get("team") is None:
-            continue
-        try:
-            score = (
-                float(player.get("form") or 0) * 2
-                + float(player.get("points_per_game") or 0)
-                + float(player.get("ep_next") or 0) * 1.5
-                + float(player.get("total_points") or 0) / 100
-            )
-        except (TypeError, ValueError):
-            continue
-        eligible.append((score, player))
-    eligible.sort(key=lambda item: item[0], reverse=True)
-
-    selected = []
-    used_teams = set()
-    for score, player in eligible:
-        team = player["team"]
-        if team in used_teams:
-            continue
-        selected.append({
-            "id": player["id"],
-            "name": player.get("web_name"),
-            "team": team,
-            "position": player["element_type"],
-            "price_m": player["now_cost"] / 10,
-            "minutes": player["minutes"],
-            "form": player.get("form"),
-            "points_per_game": player.get("points_per_game"),
-            "ep_next": player.get("ep_next"),
-            "selection_score": round(score, 3),
-        })
-        used_teams.add(team)
-        if len(selected) == 5:
-            break
-    return selected
-
-
 def normalize_solio(
     payload: Any,
     observed_at: str | None = None,
@@ -308,8 +258,7 @@ def blocked_report(observed_at: str, reason: str) -> dict:
         "families": [
             status("A) Potential Price Changes", "BLOCKED", reason),
             status("B) Confirmed Price Changes / accuracy", "BLOCKED", reason),
-            status("C) Five FPL Picks player comparison", "BLOCKED", reason),
-            status("D) Projected Goals, Clean Sheets & FDR", "BLOCKED", reason),
+            status("C) Projected Goals & Clean Sheets", "BLOCKED", reason),
         ],
         "details": {},
         "coordination": "COORDINATION NOT CONNECTED / HISTORY NOT DURABLE across tasks / EVENT TRIGGER NOT AVAILABLE",
@@ -357,24 +306,9 @@ def run() -> dict:
         report["details"]["official_fpl_observed_at"] = observed_at
         report["details"]["official_fpl_fixture_count"] = len(fixtures) if isinstance(fixtures, list) else None
 
-        picks = pick_five_players(elements)
-        if len(picks) == 5:
-            report["details"]["five_fpl_picks"] = picks
-            report["families"].append(status(
-                "C) Five FPL Picks player comparison",
-                "READY FOR GRAPHIC — NOT PUBLISHED",
-                "Five live official-FPL candidates selected from available players with at least 180 season minutes, ranked by current form, points per game, ep_next and total points; at most one candidate per club. This is a shortlist, not a personalised squad recommendation. Branded comparison renderer and publisher are not connected.",
-            ))
-        else:
-            report["families"].append(status(
-                "C) Five FPL Picks player comparison",
-                "NO VERIFIED DATA",
-                f"Only {len(picks)} eligible distinct-club candidates passed the availability, minutes and position gates; five are required.",
-            ))
-
         if fixture_error or not isinstance(fixtures, list) or not fixtures:
             report["families"].append(status(
-                "D) Projected Goals, Clean Sheets & FDR",
+                "C) Projected Goals & Clean Sheets",
                 "BLOCKED",
                 fixture_error or "Official FPL fixtures response is not a non-empty list.",
             ))
@@ -393,13 +327,13 @@ def run() -> dict:
             if normalized:
                 report["details"]["solio"] = normalized
                 report["families"].append(status(
-                    "D) Projected Goals, Clean Sheets & FDR",
+                    "C) Projected Goals & Clean Sheets",
                     "DATA VERIFIED — GRAPHIC BLOCKED",
                     "Timestamped Solio rows passed schema, freshness, range and Gameweek-scope checks. The approved FPLVORTEX projection template and renderer are not connected; values are retained for validation and are not published.",
                 ))
             else:
                 report["families"].append(status(
-                    "D) Projected Goals, Clean Sheets & FDR",
+                    "C) Projected Goals & Clean Sheets",
                     "NO VERIFIED DATA",
                     f"Solio fallback unavailable or unrecognised ({solio_error or schema_error}); no configured odds-provider adapter. No goals or clean-sheet figures were invented.",
                 ))
@@ -414,7 +348,7 @@ def run() -> dict:
         "next_check",
         "Next scheduled daily catch-up check; no event-driven monitoring or exact price-change timing is available.",
     )
-    report["all_families_reported"] = len(report["families"]) == 4
+    report["all_families_reported"] = len(report["families"]) == 3
     REPORT_PATH.parent.mkdir(parents=True, exist_ok=True)
     REPORT_PATH.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     for family in report["families"]:
@@ -424,4 +358,4 @@ def run() -> dict:
 
 
 if __name__ == "__main__":
-    run()
+    raise SystemExit("Use python -m tools.three_post_dryrun")

@@ -3154,19 +3154,4 @@ async def main(post: bool = True):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="FPL VORTEX news bot.")
-    parser.add_argument("--draft-only", action="store_true",
-                        help="Force draft-only mode (no posting). Default is LIVE.")
-    parser.add_argument("--dry-run", action="store_true",
-                        help="Fixture pre-flight: verify dedup and render cards without X.")
-    parser.add_argument("--fixtures", default="fixtures/tweets.json",
-                        help="Path to fixture tweets JSON for --dry-run.")
-    parser.add_argument("--runs", type=int, default=2,
-                        help="How many passes over fixtures in --dry-run (>=2 proves dedup).")
-    args = parser.parse_args()
-    if args.dry_run:
-        raise SystemExit(asyncio.run(
-            run_dry_run(fixtures_path=args.fixtures, runs=args.runs)
-        ))
-    else:
-        asyncio.run(main(post=not args.draft_only))
+    raise SystemExit("Legacy standalone news posting is disabled. Use python -m tools.three_post_dryrun.")

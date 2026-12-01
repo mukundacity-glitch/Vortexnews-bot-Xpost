@@ -378,4 +378,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit("Standalone press publishing is disabled. Use python -m tools.three_post_dryrun.")

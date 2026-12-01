@@ -32,3 +32,6 @@ The initial CI suite returned 504 passed, 4 failed. The four failures asserted o
 
 ## Backup tag follow-up
 A narrowly scoped CI job requests the exact authorized backup tag from the verified backup branch. It cannot rewrite an existing tag, and it does not update main. Actual success must be verified before deleting files.
+
+## Confirmed backup and cleanup
+The actual backup tag was verified at the original main SHA before deletion. Removed tactical and mini-league modules, exclusive configuration and tests, and Five Picks logic. Legacy direct CLI entry points are disabled. Shared transfer/availability verification and rendering functions remain where required by shared imports and historical regression tests; further dependency refactoring is pending. No historical data or artwork deleted. The one-time tag job has been removed from CI.
