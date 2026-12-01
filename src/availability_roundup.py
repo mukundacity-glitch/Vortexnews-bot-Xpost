@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path
+import math
 
 from PIL import Image
 import requests
@@ -116,13 +117,18 @@ def build_roundup(snapshot, now, *, history_loader=official_history, portrait_lo
             continue
         if player.get("element_type") not in POSITIONS or type(player.get("code")) is not int or player["code"] <= 0:
             continue
-        ownership = float(player["selected_by_percent"])
+        try:
+            ownership = float(player["selected_by_percent"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if not math.isfinite(ownership) or not 0 <= ownership <= 100:
+            continue
         row = {"player": player, "team": clubs[club], "ownership": ownership, "fixtures": fixtures[:3]}
         if status in STATUS:
             news = " ".join((player.get("news") or "").split())
             try:
                 updated = _utc(player.get("news_added"))
-            except ValueError:
+            except (TypeError, ValueError):
                 continue
             if news and cutoff <= updated <= now:
                 candidates[status].append({**row, "news": news, "updated": updated})
@@ -192,7 +198,27 @@ def caption(report):
         rows = report["rows"][key][:2]
         if rows:
             parts.append(f"{label}: " + ", ".join(row["player"]["web_name"] for row in rows))
-    return "\n".join(parts + ["Official FPL data • #FPL #FPLVortex"])
+    suffix = "Official FPL data • #FPL #FPLVortex"
+    while len("\n".join(parts + [suffix])) > 280 and len(parts) > 1:
+        parts.pop()
+    return "\n".join(parts + [suffix])
+
+
+def audit_text(report):
+    """Retain full official news and all selected data outside the compact graphic."""
+    lines = [f"GW{report['gameweek']} | {report['observed_at'].isoformat()}"]
+    for key, rows in report["rows"].items():
+        lines.append(f"\n{STATUS.get(key, 'Likely starters')} ({len(rows)} selected)")
+        for row in rows:
+            p = row["player"]
+            fixtures = ", ".join(f"GW{gw} {club} ({venue}) FDR {fdr}"
+                                 for gw, club, venue, fdr in row["fixtures"])
+            chance = p.get("chance_of_playing_next_round")
+            detail = (f"{row['recent_minutes']} minutes from three starts; not confirmed"
+                      if key == "likely" else f"{row['news']} | FPL chance: {chance if chance is not None else 'not stated'}")
+            lines.append(f"{p['web_name']} | {row['team']['short_name']} | "
+                         f"{POSITIONS[p['element_type']]} | £{p['now_cost']/10:.1f}m | {detail} | {fixtures}")
+    return "\n".join(lines) + "\n"
 
 
 def main():
@@ -203,9 +229,12 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     args.output.unlink(missing_ok=True)
+    audit = args.output.with_suffix(".audit.txt")
+    audit.unlink(missing_ok=True)
     snapshot = fetch_analysis_snapshot()
     report = build_roundup(snapshot, datetime.now(timezone.utc))
     render(report, args.output)
+    audit.write_text(audit_text(report), encoding="utf-8")
     print(caption(report))
     print(f"Graphic: {args.output}")
 
