@@ -13,6 +13,9 @@ from typing import Mapping, Sequence
 
 from PIL import Image, ImageDraw, ImageEnhance, ImageOps
 
+from .brand import (
+    BLACK, CYAN, DEEP_PURPLE, GOLD, MINT, MUTED, WHITE, load_master_artwork,
+)
 from .layout import (
     BODY_BOTTOM,
     BODY_TOP,
@@ -31,13 +34,8 @@ from .layout import (
 )
 
 W, H = CANVAS
-CYAN = (35, 225, 239)
-WHITE = (248, 250, 255)
-MUTED = (190, 193, 207)
-BLACK = (0, 0, 0)
-GOLD = (246, 213, 33)
-LIME = (92, 236, 75)
-MAGENTA = (196, 28, 211)
+LIME = MINT
+MAGENTA = DEEP_PURPLE
 
 ALLOWED_HEADINGS = {
     "TACTICAL WATCH",
@@ -90,28 +88,20 @@ class TacticalGraphicRenderer:
         return str(path)
 
     def _base(self) -> Image.Image:
-        image = Image.new("RGB", CANVAS, BLACK)
-        texture_path = self.branding / "stadium_texture.jpg"
-        if texture_path.exists():
-            texture = Image.open(texture_path).convert("RGB")
-            texture = ImageOps.fit(
-                texture,
-                (W, BODY_BOTTOM - BODY_TOP),
-                method=Image.Resampling.LANCZOS,
-                centering=(0.2, 0.5),
-            )
-            texture = ImageEnhance.Contrast(texture).enhance(1.1)
-            image.paste(texture, (0, BODY_TOP))
+        # Reuse the exact supplied FPL VORTEX master artwork for tactical cards.
+        # The header/footer identity is retained; only the central stage receives
+        # a restrained plum overlay to protect text and diagram contrast.
+        image = load_master_artwork()
         tint = Image.new("RGBA", CANVAS, (0, 0, 0, 0))
         td = ImageDraw.Draw(tint)
-        td.rectangle((0, BODY_TOP, W, BODY_BOTTOM), fill=(20, 18, 120, 72))
+        td.rectangle(
+            (0, BODY_TOP, W, BODY_BOTTOM),
+            fill=(*DEEP_PURPLE, 82),
+        )
         for x in range(W):
-            alpha = int(20 + 170 * (x / W) ** 1.8)
-            td.line((x, BODY_TOP, x, BODY_BOTTOM), fill=(0, 0, 0, alpha))
+            alpha = int(12 + 105 * (x / W) ** 1.8)
+            td.line((x, BODY_TOP, x, BODY_BOTTOM), fill=(10, 7, 14, alpha))
         image.paste(tint, (0, 0), tint)
-        draw = ImageDraw.Draw(image)
-        draw.rectangle((0, 0, W, HEADER_H), fill=BLACK)
-        draw.rectangle((0, BODY_BOTTOM, W, H), fill=BLACK)
         return image
 
     def _header(self, image: Image.Image, heading: str) -> None:
@@ -120,7 +110,7 @@ class TacticalGraphicRenderer:
         if full_brand.exists():
             paste_contain(image, Image.open(full_brand).convert("RGBA"), (55, 18, 1040, 335))
         banner = (1160, 68, 2700, 292)
-        draw_angled_banner(draw, banner, (123, 38, 238), outline=WHITE, width=3)
+        draw_angled_banner(draw, banner, DEEP_PURPLE, outline=CYAN, width=3)
         icon_box = (1195, 92, 1380, 268)
         draw.rounded_rectangle(icon_box, radius=28, outline=WHITE, width=7)
         draw_icon(draw, "analysis", (1225, 112, 1350, 245), WHITE)
@@ -129,15 +119,15 @@ class TacticalGraphicRenderer:
         pl_path = self.branding / "premier_league.png"
         if pl_path.exists():
             paste_contain(image, Image.open(pl_path).convert("RGBA"), (3440, 28, 3745, 325))
-        draw.line((3385, 45, 3385, 320), fill=MAGENTA, width=5)
-        draw.line((0, HEADER_H - 8, W, HEADER_H - 8), fill=(123, 18, 146), width=5)
-        draw.line((0, HEADER_H - 3, W, HEADER_H - 3), fill=CYAN, width=2)
+        draw.line((3385, 45, 3385, 320), fill=CYAN, width=5)
+        draw.line((0, HEADER_H - 8, W, HEADER_H - 8), fill=DEEP_PURPLE, width=5)
+        draw.line((0, HEADER_H - 3, W, HEADER_H - 3), fill=MINT, width=2)
 
     def _footer(self, image: Image.Image, post: Mapping[str, object]) -> None:
         draw = ImageDraw.Draw(image)
         top = H - FOOTER_H
         zones = [0, 1260, 2320, W]
-        colors = [GOLD, CYAN, LIME]
+        colors = [GOLD, CYAN, MINT]
         for index in range(3):
             x1, x2 = zones[index], zones[index + 1]
             draw.polygon(
@@ -169,7 +159,7 @@ class TacticalGraphicRenderer:
         left = (120, 420, 2440, 1870)
         right = (2505, 420, 3720, 1870)
         alpha_panel(image, left, fill=(1, 3, 10, 246), outline=(*CYAN, 255), width=7, radius=38, glow=True)
-        alpha_panel(image, right, fill=(1, 3, 10, 235), outline=(123, 38, 238, 255), width=7, radius=38, glow=True)
+        alpha_panel(image, right, fill=(1, 3, 10, 235), outline=(*CYAN, 255), width=7, radius=38, glow=True)
 
         topic = str(post.get("topic_line") or "")
         topic_font = fit_font(draw, topic, 2150, max_size=64, min_size=56, role="bold")
@@ -199,7 +189,7 @@ class TacticalGraphicRenderer:
         for idx, item in enumerate(evidence[:3]):
             x1 = 180 + idx * (card_w + card_gap)
             box = (x1, card_y, x1 + card_w, 1765)
-            draw.rounded_rectangle(box, radius=28, fill=(7, 10, 20), outline=CYAN, width=4)
+            draw.rounded_rectangle(box, radius=28, fill=(7, 10, 20), outline=MINT, width=4)
             if isinstance(item, Mapping):
                 label = str(item.get("label") or "EVIDENCE").upper()
                 value = str(item.get("value") or "")

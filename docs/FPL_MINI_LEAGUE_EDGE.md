@@ -36,21 +36,25 @@ Open **Actions → FPL Mini-League Edge → Run workflow**, select a slot and ke
 live run. Scheduled runs publish automatically after validation. Ordinary code
 pushes and pull requests run tests only and never publish.
 
-## Packages and logo
+## Packages and branding
 
 Each successful package includes:
 
-- `graphic.png`: exactly 1080×1080, relevant player portraits, charcoal/emerald/gold.
+- `graphic.png`: exactly 1080×1080, relevant player portraits and the premium
+  FPL VORTEX palette: deep purple `#37003C`, electric cyan `#04F5FF`,
+  mint `#00FF87`, champagne `#D6B56D`, soft white and near-black panels.
 - `caption.txt`: one copyable description with exactly five ending hashtags,
   including #FPL and #FPLVortex, under 240 characters in total.
 - `README.md`: image preview, download link and caption together in one code block.
 - `post.json`, official snapshot, research memo, source URLs and review results.
 
-The original supplied `44033(1).png` is copied to
-`assets/branding/fpl_strategy_logo.png`. Its exact pixels are fitted proportionally
-inside the top-left 320×160 area after generation; no generated replacement logo.
-Player identity references are downloaded using current official FPL player codes.
-The final graphic is reviewed for text correctness, identity, readability and fit.
+The exact owner-supplied master artwork
+`assets/branding/file_00000000086c81f9a74e655be7455c0c.png` is the first image
+reference sent to the image renderer. The generated square composition must retain
+its FPL VORTEX identity; no unrelated strategy logo, substitute crest or invented
+watermark is overlaid afterwards. Player identity references are downloaded using
+current official FPL player codes. The final graphic is reviewed for text
+correctness, identity, readability and fit.
 
 Download the ZIP from the run's **Artifacts** section. Successful packages are also
 committed under `fpl-edge-posts/YYYY-MM-DD/slot/` on the dedicated

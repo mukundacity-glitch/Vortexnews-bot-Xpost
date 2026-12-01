@@ -12,7 +12,8 @@ from PIL import Image, ImageDraw
 
 from .assets import resolve_club_logo, resolve_team_shirt
 from .layout import alpha_panel, fit_font, paste_contain, truncate
-from .tactical import CYAN, GOLD, LIME, MUTED, WHITE, TacticalGraphicRenderer
+from .brand import CYAN, GOLD, MINT, MUTED, WHITE
+from .tactical import TacticalGraphicRenderer
 
 _ALLOWED_ASSET_HOSTS = {
     "resources.premierleague.com",
@@ -111,7 +112,7 @@ class EnhancedTacticalGraphicRenderer(TacticalGraphicRenderer):
             image,
             right,
             fill=(1, 3, 10, 255),
-            outline=(123, 38, 238, 255),
+            outline=(*CYAN, 255),
             width=7,
             radius=38,
             glow=False,
@@ -138,7 +139,7 @@ class EnhancedTacticalGraphicRenderer(TacticalGraphicRenderer):
 
         focus = str(post.get("diagram_label") or "TACTICAL FOCUS").upper()
         focus_font = fit_font(draw, focus, x2 - x1 - 170, max_size=42, min_size=32, role="condensed")
-        draw.text(((x1 + x2) // 2, y1 + 320), focus, anchor="mm", font=focus_font, fill=LIME)
+        draw.text(((x1 + x2) // 2, y1 + 320), focus, anchor="mm", font=focus_font, fill=MINT)
 
         display_name = str(hero.get("name") or "TEAM")
         if getattr(self, "_hero_is_jersey", False):

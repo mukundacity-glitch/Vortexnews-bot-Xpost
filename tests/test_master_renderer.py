@@ -161,7 +161,6 @@ def test_reference_and_brand_assets_exist():
         Path("assets/branding/premier_league.png"),
         Path("assets/branding/stadium_texture.jpg"),
         Path("assets/branding/" + TEMPLATE_FILES["purple"]),
-        Path("assets/branding/" + TEMPLATE_FILES["green"]),
         Path("assets/branding/" + TEMPLATE_FILES["vertical"]),
     ):
         assert path.exists()
@@ -202,7 +201,7 @@ def test_transfer_logo_rule_coordinates_are_fixed():
         (EventType.INJURY, "purple"),
         (EventType.SUSPENSION, "purple"),
         (EventType.PRESS_CONFERENCE, "purple"),
-        (EventType.TRANSFER, "green"),
+        (EventType.TRANSFER, "purple"),
     ],
 )
 def test_uploaded_owner_template_is_the_actual_graphic_background(
@@ -218,3 +217,29 @@ def test_uploaded_owner_template_is_the_actual_graphic_background(
         )
     actual = MasterGraphicRenderer(sources)._base(event)
     assert actual.tobytes() == expected.tobytes()
+
+
+
+def test_tactical_renderer_uses_the_same_owner_supplied_master_artwork():
+    from src.rendering.brand import MASTER_ARTWORK, load_master_artwork
+    from src.rendering.tactical import TacticalGraphicRenderer
+
+    assert MASTER_ARTWORK == Path(
+        "assets/branding/file_00000000086c81f9a74e655be7455c0c.png"
+    ).resolve()
+    expected = load_master_artwork()
+    actual = TacticalGraphicRenderer()._base()
+    assert actual.size == CANVAS
+    # Header branding remains untouched while the content stage is premium-tinted.
+    assert actual.getpixel((20, 20)) == expected.getpixel((20, 20))
+    assert actual.getpixel((1800, 900)) != expected.getpixel((1800, 900))
+
+
+def test_shared_premium_palette_has_brand_anchor_and_accessible_light_accents():
+    from src.rendering.brand import CYAN, DEEP_PURPLE, GOLD, MINT, WHITE
+
+    assert DEEP_PURPLE == (55, 0, 60)
+    assert CYAN == (4, 245, 255)
+    assert MINT == (0, 255, 135)
+    assert GOLD == (214, 181, 109)
+    assert all(max(color) >= 181 for color in (CYAN, MINT, GOLD, WHITE))

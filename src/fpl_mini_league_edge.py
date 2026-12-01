@@ -18,13 +18,14 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 import requests
-from PIL import Image, ImageDraw, ImageOps
+from PIL import Image
+
+from src.rendering.brand import CYAN, DEEP_PURPLE, GOLD, MINT, MASTER_ARTWORK
 
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / "output/fpl-mini-league-edge"
 STATE_BRANCH = "fpl-mini-league-edge-posts"
 STATE_ROOT = ROOT.parent / ".fpl-mini-league-edge-state"
-LOGO = ROOT / "assets/branding/fpl_strategy_logo.png"
 BRIEF = ROOT / "config/fpl_mini_league_edge_prompt.md"
 TZ = ZoneInfo("America/New_York")
 API = "https://api.openai.com/v1"
@@ -291,16 +292,12 @@ def player_references(snapshot: dict[str, Any], post: dict[str, Any]) -> tuple[l
     return references, "; ".join(identities)
 
 
-def brand_image(raw: bytes, logo_path: Path, destination: Path) -> None:
+def brand_image(raw: bytes, destination: Path) -> None:
+    """Validate and save the reviewed square adaptation of the supplied brand reference."""
     with Image.open(io.BytesIO(raw)) as image:
         if image.width != image.height:
             raise ValueError("Generated graphic is not square")
         final = image.convert("RGB").resize((1080, 1080), Image.Resampling.LANCZOS)
-    with Image.open(logo_path) as logo:
-        fitted = ImageOps.contain(logo.convert("RGBA"), (304, 144), Image.Resampling.LANCZOS)
-    # Paste the original asset after generation so lettering and proportions cannot drift.
-    ImageDraw.Draw(final).rectangle((0, 0, 319, 159), fill=(16, 19, 22))
-    final.paste(fitted, ((320 - fitted.width) // 2, (160 - fitted.height) // 2), fitted)
     final.save(destination, format="PNG", optimize=True)
 
 
@@ -308,10 +305,17 @@ def create_graphic(snapshot: dict[str, Any], post: dict[str, Any], destination: 
     references, identities = player_references(snapshot, post)
     date = datetime.fromisoformat(snapshot["checked_at"]).astimezone(TZ).strftime("%d %b %Y %H:%M ET")
     prompt = (
-        "Create a premium square 1024x1024 editorial FPL social graphic. Charcoal #101316, restrained "
-        "emerald and gold, mobile-first high contrast, large clean typography, no clutter or overlap. "
-        "Leave top-left rectangle x0–304 y0–152 completely empty charcoal for an exact logo overlay. "
-        "All headline text must be below y180, player faces outside the reserved rectangle. "
+        "Create a premium square 1024x1024 editorial FPL VORTEX social graphic. "
+        "The FIRST supplied image is the mandatory owner-provided FPL VORTEX brand reference. "
+        "Adapt its visual identity faithfully: deep purple #37003C, electric cyan #04F5FF, "
+        "mint #00FF87, champagne gold #D6B56D, soft white typography and restrained near-black panels. "
+        "Do not substitute another logo, crest, lion, watermark or brand. Preserve the reference's "
+        "FPL VORTEX identity while adapting its landscape composition cleanly to a square layout. "
+        "Use premium spacing, subtle gradients, disciplined glow, strong hierarchy and mobile-first "
+        "contrast; no clutter or overlap. "
+        "Keep the supplied FPL VORTEX brand mark clearly visible in a clean, uncluttered brand area. "
+        "Do not reserve an empty logo rectangle; balance the headline and player portraits around "
+        "the existing reference identity. "
         "Use the supplied real player photos as identity references; preserve facial identity and "
         "show their CURRENT clubs: " + identities + ". Do not copy outdated kits from references. "
         "Feature the portrait(s) on the right, decision and evidence on the left or lower clean cards. "
@@ -319,9 +323,13 @@ def create_graphic(snapshot: dict[str, Any], post: dict[str, Any], destination: 
         + "HEADLINE (big bold white): " + post["headline"] + "\nCENTRE DECISION: " + post["decision"]
         + "\nESSENTIAL QUALIFIER: " + post["qualifier"] + "\nSUPPORTING LINES:\n"
         + "\n".join(post["evidence"]) + "\nSMALL READABLE FOOTER: Official FPL + club news • " + date
-        + "\nNo invented crests, watermark or logo. All content inside 50px safe margins."
+        + "\nNo invented crests or extra watermark; preserve only the supplied brand identity. "
+        "All content inside 50px safe margins."
     )
     (destination / "image-prompt.txt").write_text(prompt, encoding="utf-8")
+    # The exact supplied master artwork is the first image reference; real player
+    # portraits follow it and remain identity references only.
+    references.insert(0, ("fpl-vortex-master-artwork.png", MASTER_ARTWORK.read_bytes()))
     files = [("image[]", (name, content, "image/png")) for name, content in references]
     payload = openai("images/edits", files=files, data={
         "model": os.getenv("FPL_EDGE_IMAGE_MODEL", "gpt-image-2"), "prompt": prompt,
@@ -329,15 +337,24 @@ def create_graphic(snapshot: dict[str, Any], post: dict[str, Any], destination: 
     if not payload.get("data") or not payload["data"][0].get("b64_json"):
         raise RuntimeError("Image API did not return a PNG")
     image_path = destination / "graphic.png"
-    brand_image(base64.b64decode(payload["data"][0]["b64_json"], validate=True), LOGO, image_path)
+    brand_image(base64.b64decode(payload["data"][0]["b64_json"], validate=True), image_path)
+    master_artwork = MASTER_ARTWORK.read_bytes()
+    generated_graphic = image_path.read_bytes()
     review = json.loads(response_text(model_response([
-        {"type": "input_text", "text": "Inspect this finished FPL graphic. Approve only if every "
-         "headline, decision, qualifier and supporting line matches the supplied text, nothing is "
-         "cut off or overlapping, all text is readable on mobile, the supplied player identities "
-         "match the portraits, and the top-left original FPL VORTEX logo is visible. Text to check: "
+        {"type": "input_text", "text": "Compare the TWO supplied images: IMAGE 1 is the exact owner-approved "
+         "FPL VORTEX master artwork; IMAGE 2 is the generated finished graphic. Treat IMAGE 1 as the "
+         "authoritative source of truth for the brand mark. Approve only if the FPL VORTEX mark in IMAGE 2 "
+         "is visibly the same mark as IMAGE 1: do not accept a recreated, approximated, misspelled, altered, "
+         "cropped, obscured, replaced or additional mark, logo, crest or watermark. If you cannot confidently "
+         "verify exact brand-mark fidelity by direct visual comparison, reject. Also approve only if every "
+         "headline, decision, qualifier and supporting line matches the supplied text, nothing is cut off or "
+         "overlapping, all text is readable on mobile, and the supplied player identities match the portraits. "
+         "IMAGE 1 is the master reference, not a second candidate graphic. Text to check: "
          + json.dumps(post, ensure_ascii=False) + "\nPlayer identities: " + identities},
         {"type": "input_image", "image_url": "data:image/png;base64," +
-         base64.b64encode(image_path.read_bytes()).decode("ascii")},
+         base64.b64encode(master_artwork).decode("ascii")},
+        {"type": "input_image", "image_url": "data:image/png;base64," +
+         base64.b64encode(generated_graphic).decode("ascii")},
     ], REVIEW_SCHEMA)))
     save_json(destination / "graphic-review.json", review)
     if not review["approved"]:
@@ -407,8 +424,8 @@ def run(slot: str, target: datetime, *, dry_run: bool, sync_state: bool) -> int:
         return 0
     if not dry_run and not sync_state:
         raise ValueError("Publishing requires durable --sync-state checkpoints")
-    if not os.getenv("OPENAI_API_KEY", "").strip() or not LOGO.is_file():
-        raise RuntimeError("OPENAI_API_KEY and the supplied logo are required")
+    if not os.getenv("OPENAI_API_KEY", "").strip() or not MASTER_ARTWORK.is_file():
+        raise RuntimeError("OPENAI_API_KEY and the supplied FPL VORTEX master artwork are required")
     if not dry_run and not ((os.getenv("X_POST_AUTH_TOKEN") or os.getenv("X_AUTH_TOKEN"))
                            and (os.getenv("X_POST_CT0_TOKEN") or os.getenv("X_CT0_TOKEN"))):
         raise RuntimeError("X credentials are required for publishing")
