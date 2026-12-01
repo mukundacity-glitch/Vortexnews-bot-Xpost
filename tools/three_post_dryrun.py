@@ -1,4 +1,4 @@
-"""Manual dry-run data audit for the four approved post families.
+"""Manual dry-run data audit for the five approved post families.
 
 Never imports or invokes an X publisher. The local file lock and state are
 only durable on a persistent filesystem; Actions artifacts are NOT a
@@ -13,6 +13,8 @@ import os
 from time import sleep
 
 import task2_price_watch as task2
+from src.expert_consensus import validate_feed, weekly_candidate, caption as expert_caption
+from src.rendering.expert_consensus import render as render_experts
 from src.players_to_consider import transfer_observation, select, morning_candidate, caption as players_caption
 from src.rendering.players_to_consider import render as render_players
 from src.projected_goals import sideline_rows, market_rows, solio_check, injury_context
@@ -57,6 +59,8 @@ def locked_run():
     now = datetime.now(timezone.utc)
     (ROOT / "04_players_to_consider.png").unlink(missing_ok=True)
     (ROOT / "04_players_to_consider.caption.txt").unlink(missing_ok=True)
+    (ROOT / "05_expert_consensus.png").unlink(missing_ok=True)
+    (ROOT / "05_expert_consensus.caption.txt").unlink(missing_ok=True)
     bootstrap, boot_error = fetch_with_backoff(task2.FPL_BOOTSTRAP)
     fixtures, fixture_error = fetch_with_backoff(task2.FPL_FIXTURES)
     report = {"mode": "dry_run_only", "observed_at": now.isoformat(),
@@ -66,7 +70,7 @@ def locked_run():
             or not isinstance(bootstrap.get("elements"), list)
             or not isinstance(bootstrap.get("events"), list)):
         report["posts"] = {kind: {"status": "blocked", "reason": "Missing official FPL data"}
-                           for kind in ("price_change", "press_conference", "projected_goals", "players_to_consider")}
+                           for kind in ("price_change", "press_conference", "projected_goals", "players_to_consider", "expert_consensus")}
         atomic_json(ROOT / "schedule.json", report)
         return report
     snapshot = {"observed_at": now.isoformat(), "bootstrap": bootstrap, "fixtures": fixtures}
@@ -140,6 +144,13 @@ def locked_run():
             source_errors.append("Daily schedule RSS or article unavailable")
     snapshot["press_conferences"] = evidence
     snapshot["press_source_errors"] = source_errors
+    expert_cfg = json.loads(Path("config/expert_consensus.json").read_text())
+    expert_payload = None
+    expert_error = "Complete licensed expert feed not configured"
+    if expert_cfg["enabled"] and expert_cfg["permission_record"] and expert_cfg["approved_feed_url"]:
+        if urlparse(expert_cfg["approved_feed_url"]).scheme == "https":
+            expert_payload, expert_error = fetch_with_backoff(expert_cfg["approved_feed_url"])
+    snapshot["expert_consensus"] = expert_payload
     snapshot_id = hashlib.sha256(json.dumps(snapshot, sort_keys=True).encode()).hexdigest()
     atomic_json(ROOT / "snapshot.json", snapshot)
     report["snapshot_id"] = snapshot_id
@@ -189,6 +200,8 @@ def locked_run():
     report["posts"]["players_to_consider"] = {"status":"blocked","reason":"No valid player comparison"}
     (ROOT / "04_players_to_consider.png").unlink(missing_ok=True)
     (ROOT / "04_players_to_consider.caption.txt").unlink(missing_ok=True)
+    experts = None
+    report['posts']['expert_consensus'] = {'status':'blocked','reason':expert_error}
     state_path = ROOT / "scheduler.state.json"
     try:
         prior = json.loads(state_path.read_text()) if state_path.exists() else {}
@@ -199,6 +212,17 @@ def locked_run():
             raise ValueError("invalid state structure")
         state, observed_changes = observe(prior,fixtures,{str(k):v["now_cost"] for k,v in prices.items()},now,zone)
         extra = []
+        if expert_payload is not None and next_event:
+            try:
+                experts = validate_feed(expert_payload,bootstrap,next_event,now,expert_cfg)
+                candidate = weekly_candidate(bootstrap,next_event,windows,press_plan,state,now,snapshot_id,policy,expert_cfg)
+                if candidate:
+                    extra.append(candidate)
+                report["posts"]["expert_consensus"] = {"status":"preview_only","data":experts,
+                    "reason":None if candidate else "No safe slot before press"}
+            except (ValueError,KeyError,TypeError) as exc:
+                experts = None
+                report["posts"]["expert_consensus"] = {"status":"blocked","reason":str(exc)}
         try:
             transfer_state, counts, transfer_label = transfer_observation(prior,bootstrap,now,zone)
             state["players_transfers"] = transfer_state
@@ -242,6 +266,17 @@ def locked_run():
         report["schedule_reasons"] = [{"reason":"Invalid scheduler state or input: "+type(exc).__name__}]
         projection = None
         pairs = None
+        experts = None
+    if experts:
+        try:
+            path = render_experts(experts,bootstrap,zone,ROOT)
+            cap = expert_caption(experts)
+            (ROOT / '05_expert_consensus.caption.txt').write_text(cap+'\n',encoding='utf-8')
+            report['posts']['expert_consensus'].update(preview=path,caption=cap)
+        except (ValueError,OSError,RuntimeError) as exc:
+            (ROOT / '05_expert_consensus.png').unlink(missing_ok=True)
+            report['posts']['expert_consensus'].update(status='blocked_graphic',reason=str(exc))
+            report['schedule'] = [row for row in report['schedule'] if row['post_type']!='expert_consensus']
     if pairs:
         try:
             path = render_players(pairs,missing,bootstrap,data_event,snapshot["observed_at"],zone,transfer_label,ROOT)
