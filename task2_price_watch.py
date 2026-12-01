@@ -132,6 +132,7 @@ def official_price_snapshot(elements: list[dict]) -> dict[str, dict]:
             continue
         snapshot[str(player["id"])] = {
             "name": player.get("web_name"),
+            "code": player.get("code"),
             "team": player.get("team"),
             "now_cost": price,
             "cost_change_event": player.get("cost_change_event"),
@@ -357,6 +358,30 @@ def run() -> dict:
         report["details"]["official_fpl_observed_at"] = observed_at
         report["details"]["official_fpl_fixture_count"] = len(fixtures) if isinstance(fixtures, list) else None
 
+        # Prepare the price graphic only; other Task 2 families are unchanged.
+        if bootstrap.get("teams") and bootstrap.get("total_players"):
+            try:
+                post = generate_price_post(bootstrap, state, observed_at, REPORT_PATH.parent)
+                report["details"]["price_post"] = post
+                price_reason = (
+                    "Official FPL next-update targets and likelihood; predictions are not guaranteed."
+                    if post["mode"] == "predictions"
+                    else "Official FPL gameweek net transfers; no price predictions are available."
+                )
+                report["families"][0] = status("A) Potential Price Changes",
+                    "DRAFT READY — NOT PUBLISHED",
+                    price_reason)
+                state["price_snapshot_season"] = post["season"]
+            except (ValueError, OSError, KeyError, TypeError) as exc:
+                report["details"]["price_post_error"] = str(exc)
+        # Persist season identity even when official media is missing.
+        if bootstrap.get("teams") and bootstrap.get("total_players"):
+            from src.rendering.price_watch import season_key
+            try:
+                state["price_snapshot_season"] = season_key(bootstrap)
+            except (ValueError, KeyError, TypeError):
+                state.pop("price_snapshot_season", None)
+
         picks = pick_five_players(elements)
         if len(picks) == 5:
             report["details"]["five_fpl_picks"] = picks
@@ -423,5 +448,44 @@ def run() -> dict:
     return report
 
 
+def generate_price_post(bootstrap, state, observed_at, output_dir, *, media=None, test_label=False):
+    """Generate the price-only draft, with no X client or publication path."""
+    from src.rendering.price_watch import caption, price_report, render_price_watch
+
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    graphic = output_dir / "price_watch.png"
+    text_path = output_dir / "price_watch.txt"
+    for path in (graphic, text_path):
+        path.unlink(missing_ok=True)
+    report = price_report(bootstrap, state, observed_at)
+    options = {"test_label": test_label}
+    if media is not None:
+        options["media"] = media
+    render_price_watch(report, graphic, **options)
+    text = caption(report)
+    text_path.write_text(text + "\n", encoding="utf-8")
+    print(text)
+    return {"season": report["season"], "mode": report["mode"], "graphic": str(graphic),
+            "caption": str(text_path), "confirmed": report["confirmed"],
+            "confirmed_comparable": report["confirmed_comparable"]}
+
+
+def price_dry_run():
+    bootstrap, error = fetch_json(FPL_BOOTSTRAP)
+    state, state_error = load_state()
+    if state_error or error or not isinstance(bootstrap, dict):
+        raise SystemExit(state_error or error or "Missing official FPL data")
+    return generate_price_post(bootstrap, state, utc_now(), REPORT_PATH.parent)
+
+
 if __name__ == "__main__":
-    run()
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--price-dry-run", action="store_true",
+                        help="Generate only price draft; never publish or save history")
+    args = parser.parse_args()
+    if args.price_dry_run:
+        price_dry_run()
+    else:
+        run()
