@@ -191,15 +191,22 @@ def locked_run():
             policy=policy,cfg=projection_cfg,data_event=data_event if projection else None,changes=observed_changes)
         if projection:
             old_projection = prior.get("projection")
-            if old_projection and old_projection.get("source")==projection["source"] and old_projection.get("event")==data_event:
+            if (old_projection and old_projection.get("source")==projection["source"]
+                    and old_projection.get("event")==data_event and old_projection.get("updated_at_et")
+                    and parse_time(old_projection["updated_at_et"]) < parse_time(projection["updated_at"])):
+                projection["movement_baseline_et"] = old_projection["updated_at_et"]
                 old_rows = {x["fixture_id"]:x for x in old_projection["rows"]}
                 projection["movement"] = [{"fixture_id":x["fixture_id"],
                     "goals_home_delta":x["goals_home"]-old_rows[x["fixture_id"]]["goals_home"],
                     "goals_away_delta":x["goals_away"]-old_rows[x["fixture_id"]]["goals_away"],
                     "cs_home_delta":x["cs_home"]-old_rows[x["fixture_id"]]["cs_home"],
                     "cs_away_delta":x["cs_away"]-old_rows[x["fixture_id"]]["cs_away"]}
-                    for x in projection["rows"] if x["fixture_id"] in old_rows]
-            state["projection"] = {"event":data_event,"source":projection["source"],"rows":projection["rows"],"updated_at_et":projection["updated_at_et"]}
+                    for x in projection["rows"] if x["fixture_id"] in old_rows
+                    and old_rows[x["fixture_id"]].get("kickoff_time")==x.get("kickoff_time")]
+            elif old_projection and old_projection.get("source")==projection["source"] and old_projection.get("event")==data_event and old_projection.get("updated_at_et")==projection["updated_at_et"]:
+                projection["movement"] = old_projection.get("movement",[])
+                projection["movement_baseline_et"] = old_projection.get("movement_baseline_et")
+            state["projection"] = {"event":data_event,"source":projection["source"],"rows":projection["rows"],"updated_at_et":projection["updated_at_et"],"movement":projection.get("movement",[]),"movement_baseline_et":projection.get("movement_baseline_et")}
         atomic_json(state_path,state)
     except (ValueError,KeyError,TypeError,OSError) as exc:
         report["schedule"] = []

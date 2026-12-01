@@ -56,7 +56,7 @@ def sideline_rows(payload, bootstrap, fixtures, event, now, cfg):
             raise ValueError("fixture club mismatch")
         if raw.get("rates_source") != "odds":
             raise ValueError("non-market model row")
-        row = {"fixture_id": fid, "home_id": home["id"], "away_id": away["id"],
+        row = {"fixture_id": fid, "kickoff_time": f["kickoff_time"], "home_id": home["id"], "away_id": away["id"],
                "home": home["name"], "away": away["name"],
                "goals_home": finite(raw["lambda_home"], 0, 10),
                "goals_away": finite(raw["lambda_away"], 0, 10),
@@ -179,7 +179,7 @@ def market_rows(payload, bootstrap, fixtures, event, now, cfg):
             raise ValueError("no fresh paired 1X2 and 2.5 totals markets")
         lh,la = median(x[0] for x in estimates),median(x[1] for x in estimates)
         stamps.extend(x[2] for x in estimates)
-        result.append({"fixture_id":fid,"home_id":h["id"],"away_id":a["id"],"home":h["name"],"away":a["name"],
+        result.append({"fixture_id":fid,"kickoff_time":f["kickoff_time"],"home_id":h["id"],"away_id":a["id"],"home":h["name"],"away":a["name"],
                        "goals_home":lh,"goals_away":la,"cs_home":math.exp(-la),"cs_away":math.exp(-lh)})
     return {"source":"The Odds API","url":"https://the-odds-api.com/","updated_at":min(stamps).isoformat(),
             "heading":"Live Market Odds","raw_market":True,"rows":result}

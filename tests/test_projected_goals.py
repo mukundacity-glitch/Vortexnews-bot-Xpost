@@ -113,3 +113,28 @@ def test_dst_and_injury_sensitivity():
     result["raw_market"]=True
     row=injury_context(result,B,CFG)["rows"][0]
     assert 0<row["adjusted_cs_home"]<row["cs_home"]
+
+
+def test_scoreline_and_missing_movement():
+    from src.rendering.projected_goals import scorelines, delta_text
+    rows = scorelines({"goals_home":1.5,"goals_away":1.2})
+    assert len(rows)==3 and rows[0][:2]==(1,1)
+    assert rows[0][2]>=rows[1][2]>=rows[2][2]
+    assert delta_text(None)=="—"
+    assert delta_text(.025,True)=="+2.5 pp"
+
+
+def test_reference_layout_render(tmp_path, monkeypatch):
+    from PIL import Image
+    from src.rendering import projected_goals as renderer
+    from src.rendering.layout import CANVAS
+    monkeypatch.setattr(renderer,"resolve_club_logo",lambda *a,**k:Image.new("RGBA",(80,80),(255,255,255,255)))
+    result=sideline_rows(payload(),B,F,2,NOW,CFG)
+    paths=renderer.render(result,B,2,POL["timezone"],tmp_path)
+    assert len(paths)==1
+    with Image.open(paths[0]) as image:
+        assert image.size==CANVAS
+        image.verify()
+    monkeypatch.setattr(renderer,"resolve_club_logo",lambda *a,**k:None)
+    with pytest.raises(ValueError,match="crest"):
+        renderer.render(result,B,2,POL["timezone"],tmp_path)
