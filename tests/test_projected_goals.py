@@ -49,7 +49,7 @@ def test_solio_matched_only():
 def test_observe_no_backdating():
     s,c=observe({},F,{"1":50},NOW,POL["timezone"])
     assert s["fixtures"]["9"]["first_observed_finished_et"] is None
-    s,c=observe({"fixtures":{"9":{"finished":False}},"prices":{"1":49}},F,{"1":50},NOW,POL["timezone"])
+    s,c=observe({"fixtures":{"9":{"finished":False,"event":1}},"prices":{"1":49}},F,{"1":50},NOW,POL["timezone"])
     assert c==["1"] and s["fixtures"]["9"]["first_observed_finished_et"].endswith("-04:00")
 
 
@@ -66,11 +66,11 @@ def test_a_gap_and_conditional():
 
 
 def test_b_delay_and_midweek():
-    s,_=observe({"fixtures":{"9":{"finished":False}}},F,{},NOW,POL["timezone"])
+    s,_=observe({"fixtures":{"9":{"finished":False,"event":1}}},F,{},NOW,POL["timezone"])
     rows,_=plan(s)
     b=next(r for r in rows if r["window_id"].endswith(":B"))
     assert b["scheduled_at_et"]=="2026-10-06T12:00:00-04:00"
-    s["fixtures"]["9"]["first_observed_finished_et"]=(NOW+timedelta(hours=1)).isoformat()
+    s["event_finish_et"]["1"]=(NOW+timedelta(hours=1)).isoformat()
     rows,reasons=plan(s)
     assert not any(r["window_id"].endswith(":B") for r in rows)
     assert any("midweek" in r["reason"] for r in reasons)
@@ -90,3 +90,26 @@ def test_actual_receipt_duplicate_and_gap():
     s["receipts"]=[{"key":"projected_goals:"+a["window_id"],"confirmed":True,"delivered_at_et":a["scheduled_at_et"]}]
     rows,_=plan(s)
     assert next(r for r in rows if r["window_id"].endswith(":A"))["status"]=="duplicate_or_unresolved"
+
+
+def test_night_and_price_collision():
+    s,_=observe({"fixtures":{"9":{"finished":False,"event":1}}},F,{},NOW,POL["timezone"])
+    s["event_finish_et"]["1"]="2026-10-06T03:00:00Z"
+    rows,reasons=plan(s)
+    b=next(r for r in rows if r["window_id"].endswith(":B"))
+    assert b["scheduled_at_et"]=="2026-10-06T09:00:00-04:00"
+    assert any("night shift" in r["reason"] for r in reasons)
+    s["price_change_observed_et"]="2026-10-06T12:30:00-04:00"
+    rows,_=plan(s,now=datetime(2026,10,6,16,30,tzinfo=timezone.utc),changes=["1"])
+    price=next(r for r in rows if r["post_type"]=="price_change")
+    assert price["scheduled_at_et"]=="2026-10-06T13:10:00-04:00"
+
+
+def test_dst_and_injury_sensitivity():
+    from src.projected_schedule import et
+    assert et(datetime(2026,1,2,15,tzinfo=timezone.utc),POL["timezone"]).endswith("-05:00")
+    assert et(NOW,POL["timezone"]).endswith("-04:00")
+    result=sideline_rows(payload(),B,F,2,NOW,CFG)
+    result["raw_market"]=True
+    row=injury_context(result,B,CFG)["rows"][0]
+    assert 0<row["adjusted_cs_home"]<row["cs_home"]

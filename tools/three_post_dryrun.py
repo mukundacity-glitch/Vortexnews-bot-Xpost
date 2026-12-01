@@ -69,6 +69,10 @@ def locked_run():
     solio, solio_error = fetch_with_backoff(task2.SOLIO_URL)
     snapshot["solio"] = solio
     projection_cfg = json.loads(Path("config/projected_goals.json").read_text())
+    for key, env, cast in (("post_a_gap_minutes","POST_A_GAP_MINUTES",int),
+                           ("post_b_delay_hours","POST_B_DELAY_HOURS",float),
+                           ("deadline_safety_buffer_minutes","DEADLINE_SAFETY_BUFFER_MINUTES",int)):
+        projection_cfg[key] = cast(os.getenv(env, projection_cfg[key]))
     sideline, sideline_error = fetch_with_backoff(projection_cfg["sideline_url"])
     snapshot["sideline_quant"] = sideline
     # Raw odds access is explicitly opt-in and never uses a paid service by default.
@@ -170,6 +174,9 @@ def locked_run():
             projection = injury_context(projection,bootstrap,projection_cfg)
             projection["cross_check"] = solio_check(solio,projection,bootstrap,data_event,now,projection_cfg)
             projection["updated_at_et"] = et(parse_time(projection["updated_at"]),zone)
+    if projection and projection["cross_check"].get("large_disagreement"):
+        errors.append("Solio cross-check disagreement exceeds tolerance")
+        projection = None
     state_path = ROOT / "scheduler.state.json"
     try:
         prior = json.loads(state_path.read_text()) if state_path.exists() else {}

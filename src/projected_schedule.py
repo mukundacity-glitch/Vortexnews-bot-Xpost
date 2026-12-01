@@ -23,6 +23,21 @@ def observe(previous, fixtures, prices, now, zone):
         state["fixtures"][fid] = {"event":f.get("event"),"finished":finished,
                                   "first_observed_finished_et":first}
     changes = [pid for pid,p in prices.items() if pid in previous.get("prices",{}) and previous["prices"][pid]!=p]
+    # Record an event-level transition only when the prior observation
+    # covered the same fixture set and at least one was not finished.
+    state["event_finish_et"] = {}
+    event_ids = {f["event"] for f in fixtures if f.get("event") is not None}
+    for event in event_ids:
+        fs = [f for f in fixtures if f.get("event")==event]
+        ids = {str(f["id"]) for f in fs}
+        old_ids = {fid for fid, row in old.items() if row.get("event")==event}
+        if not all(f.get("finished") is True for f in fs):
+            continue
+        prior_finish = previous.get("event_finish_et",{}).get(str(event))
+        if prior_finish and ids==old_ids:
+            state["event_finish_et"][str(event)] = prior_finish
+        elif ids==old_ids and any(old[fid].get("finished") is False for fid in ids):
+            state["event_finish_et"][str(event)] = et(now,zone)
     state["price_change_observed_et"] = et(now,zone) if changes else previous.get("price_change_observed_et")
     return state, changes
 
@@ -70,10 +85,10 @@ def combined_plan(bootstrap, fixtures, press_windows, press_plan, state, *, now,
             reasons.append({"key":post_a,"reason":"missing press reference or verified projections"})
         if current and current["id"]!=event:
             fs = [f for f in fixtures if f.get("event")==current["id"]]
-            observed = [state["fixtures"].get(str(f["id"]),{}).get("first_observed_finished_et") for f in fs]
+            observed = state.get("event_finish_et",{}).get(str(current["id"]))
             key = f"{season}:event:{event}:B"
-            if fs and all(f.get("finished") is True for f in fs) and all(observed) and reference and data_event==event:
-                ready = max(parse_time(x) for x in observed)+timedelta(hours=cfg["post_b_delay_hours"])
+            if fs and all(f.get("finished") is True for f in fs) and observed and reference and data_event==event:
+                ready = parse_time(observed)+timedelta(hours=cfg["post_b_delay_hours"])
                 local = ready.astimezone(ZoneInfo(zone))
                 opens, closes = time.fromisoformat(policy["daytime_start"]),time.fromisoformat(policy["daytime_end"])
                 if not opens<=local.time()<closes:

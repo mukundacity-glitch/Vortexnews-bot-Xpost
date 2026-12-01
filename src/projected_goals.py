@@ -8,6 +8,10 @@ from src.constants import CLUB_ALIASES
 
 def club_key(value):
     s = str(value).strip().lower()
+    if s in ("manchester united", "man utd", "man united"):
+        s = "man united"
+    if s in ("tottenham hotspur", "tottenham", "spurs"):
+        s = "spurs"
     return CLUB_ALIASES.get(s, s).lower()
 
 
