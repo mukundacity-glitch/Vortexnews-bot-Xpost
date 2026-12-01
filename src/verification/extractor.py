@@ -357,35 +357,12 @@ class LegacyClaimAdapter:
                 {"type": support_type.value, "evidence": str(evidence)}
             )
 
-        structured_fotmob_transfer = bool(
-            document.metadata.get("structured_fotmob_transfer") is True
-            and document.source.profile_id == "media.fotmob"
-        )
-        structured_fotmob_contract = bool(
-            document.metadata.get("structured_fotmob_contract_extension") is True
-            and document.source.profile_id == "media.fotmob"
-        )
-        structured_fotmob = structured_fotmob_transfer or structured_fotmob_contract
-        fotmob_row = document.metadata.get("fotmob_row") or {}
         from_club = self._resolve_club(
             legacy_story.get("from_key"), legacy_story.get("from_club")
         )
         to_club = self._resolve_club(
             legacy_story.get("to_key"), legacy_story.get("to_club")
         )
-        if structured_fotmob:
-            provider_from = self.entities.structured_provider_club(
-                "fotmob", fotmob_row.get("fromClubId"),
-                str(fotmob_row.get("fromClubFullName") or fotmob_row.get("fromClub") or ""),
-            )
-            provider_to = self.entities.structured_provider_club(
-                "fotmob", fotmob_row.get("toClubId"),
-                str(fotmob_row.get("toClubFullName") or fotmob_row.get("toClub") or ""),
-            )
-            from_club = provider_from or from_club
-            to_club = provider_to or to_club
-
-        # Provider clubs must be registered before mention/direction grounding.
         club_mentions = self.entities.find_mentions(
             document.text, {EntityType.CLUB}
         )
@@ -398,20 +375,7 @@ class LegacyClaimAdapter:
             legacy_story.get("display_name") or legacy_story.get("player")
         )
         subject_type = self._expected_subject_type(event, legacy_story)
-        if structured_fotmob and subject_name:
-            # A FotMob transfer row already carries its own immutable player ID.
-            # Resolve that identity before any FPL-name fallback so a shared
-            # given name (Gabriel Jesus vs Gabriel Magalhaes) cannot substitute
-            # a different player from the live squad registry.
-            subject = self.entities.structured_provider_player(
-                "fotmob", fotmob_row.get("playerId"), subject_name
-            )
-            if subject:
-                warnings.append("entity_established_by_structured_fotmob_id")
-            else:
-                warnings.append("structured_fotmob_player_identity_unresolved")
-        else:
-            subject = self._resolve_subject(subject_name, subject_type)
+        subject = self._resolve_subject(subject_name, subject_type)
         subject_positions: Optional[List[int]] = None
         if subject is not None:
             name_mentions = self.entities.find_mentions(
@@ -587,34 +551,6 @@ class LegacyClaimAdapter:
                     EvidenceSupport.TEXT_SPAN,
                     classification.status_evidence,
             )
-            if structured_fotmob_transfer:
-                provider_player_name = str(fotmob_row.get("name") or "").strip()
-                add_fact(
-                    "structured_source", "fotmob_transfer_table",
-                    EvidenceSupport.STRUCTURED_DATA, "structured_fotmob_transfer=true",
-                )
-                add_fact(
-                    "provider_player_name", provider_player_name,
-                    EvidenceSupport.STRUCTURED_DATA, provider_player_name,
-                )
-                add_fact(
-                    "provider_player_id", str(fotmob_row.get("playerId") or ""),
-                    EvidenceSupport.STRUCTURED_DATA, str(fotmob_row.get("playerId") or ""),
-                )
-                add_fact(
-                    "provider_from_club_id", str(fotmob_row.get("fromClubId") or ""),
-                    EvidenceSupport.STRUCTURED_DATA, str(fotmob_row.get("fromClubId") or ""),
-                )
-                add_fact(
-                    "provider_to_club_id", str(fotmob_row.get("toClubId") or ""),
-                    EvidenceSupport.STRUCTURED_DATA, str(fotmob_row.get("toClubId") or ""),
-                )
-                for key in ("market_value", "position"):
-                    value = legacy_story.get(key)
-                    if value:
-                        add_fact(
-                            key, value, EvidenceSupport.STRUCTURED_DATA, str(value)
-                        )
         elif event in {EventType.INJURY, EventType.SUSPENSION, EventType.CONTRACT}:
             club = to_club or from_club
             if not club and subject and subject.club_id:
@@ -688,29 +624,6 @@ class LegacyClaimAdapter:
             self._add_optional_grounded(
                 "contract_length", legacy_story.get("contract"), document, add_fact
             )
-            if structured_fotmob_contract:
-                provider_player_name = str(fotmob_row.get("name") or "").strip()
-                add_fact(
-                    "structured_source", "fotmob_transfer_table",
-                    EvidenceSupport.STRUCTURED_DATA,
-                    "structured_fotmob_contract_extension=true",
-                )
-                add_fact(
-                    "provider_player_name", provider_player_name,
-                    EvidenceSupport.STRUCTURED_DATA, provider_player_name,
-                )
-                add_fact(
-                    "provider_player_id", str(fotmob_row.get("playerId") or ""),
-                    EvidenceSupport.STRUCTURED_DATA, str(fotmob_row.get("playerId") or ""),
-                )
-                add_fact(
-                    "provider_to_club_id", str(fotmob_row.get("toClubId") or ""),
-                    EvidenceSupport.STRUCTURED_DATA, str(fotmob_row.get("toClubId") or ""),
-                )
-                for key in ("market_value", "position"):
-                    value = legacy_story.get(key)
-                    if value:
-                        add_fact(key, value, EvidenceSupport.STRUCTURED_DATA, str(value))
         elif event == EventType.OFFICIAL_STATEMENT:
             if document.title:
                 add_fact(

@@ -10,11 +10,6 @@ import pytest
 
 from src import squad_registry
 from src.verification import DecisionType, VerificationRuntime
-from src.verification.ingestion import (
-    _fetch_fotmob_transfers,
-    _fotmob_legacy_story,
-    _fotmob_transfer_text,
-)
 from src.verification.models import EventType, GateState
 from src.verification.reported_transfer_gate import validate_reported_transfer
 from src.verification.source_registry import SourceRegistry
@@ -855,224 +850,17 @@ def test_ornstein_and_athletic_count_as_one_newsroom(runtime):
     assert not decision.may_publish
 
 
-def test_structured_fotmob_completed_transfer_publishes_as_reported(runtime):
-    """Third-party structured rows cannot publish under the FPL-only policy."""
+def test_removed_provider_cannot_authorize_transfer(runtime):
     obs = observation(
-        title="Danny Welbeck has joined Chelsea from Brighton. FotMob listed the transfer as completed.",
+        title="Danny Welbeck has joined Chelsea from Brighton.",
         source_id="media.fotmob",
-        url="https://www.fotmob.com/leagues/47/transfers/premier-league?season=2026%2F2027",
-        story=transfer_story(),
-    )
-    obs["document"]["source_handle"] = "fotmob"
-    obs["document"]["metadata"] = {
-        "structured_fotmob_transfer": True,
-        "fotmob_row": {"playerId": 10, "name": "Danny Welbeck"},
-    }
-    decision = runtime.verify_observations([obs])
-    assert not decision.may_publish
-    assert "media.fotmob" not in decision.authority_source_ids
-
-
-def test_structured_fotmob_lane_uses_its_configured_prior_not_free_text_history(runtime, monkeypatch):
-    obs = observation(
-        title="Danny Welbeck has joined Chelsea from Brighton. FotMob listed the transfer as completed.",
-        source_id="media.fotmob",
-        url="https://www.fotmob.com/leagues/47/transfers/premier-league?season=2026%2F2027",
-        story=transfer_story(),
-    )
-    obs["document"]["source_handle"] = "fotmob"
-    obs["document"]["metadata"] = {
-        "structured_fotmob_transfer": True,
-        "fotmob_row": {"playerId": 10, "name": "Danny Welbeck"},
-    }
-    monkeypatch.setattr(
-        runtime.engine.reliability, "evaluate",
-        lambda source_id: SimpleNamespace(score=0.1),
-    )
-    decision = runtime.verify_observations([obs])
-    assert not decision.may_publish
-    assert "media.fotmob" not in decision.authority_source_ids
-
-
-def test_real_fotmob_row_preserves_own_format_and_incoming_player_identity(runtime):
-    row = {
-        "name": "Gerónimo Rulli", "playerId": 245555,
-        "position": {"label": "GK"},
-        "transferDate": now_iso(),
-        "fromClub": "Marseille", "fromClubFullName": "Marseille", "fromClubId": 8592,
-        "toClub": "Man City", "toClubFullName": "Manchester City", "toClubId": 8456,
-        "fee": {"feeText": "fee", "value": 2_000_000},
-        "transferType": {"text": "contract"}, "onLoan": False,
-        "toDate": "2028-06-30T00:00:00Z", "marketValue": 3_834_094,
-    }
-    text = _fotmob_transfer_text(row)
-    story = _fotmob_legacy_story(row)
-    assert story["fee"] == "€2m"
-    assert story["contract"] == "Jun 2028"
-    assert story["market_value"] == "€3.8m"
-    obs = observation(
-        title=text,
-        source_id="media.fotmob",
-        url="https://www.fotmob.com/leagues/47/transfers/premier-league?season=2026%2F2027",
-        story=story,
-        transport="FOTMOB",
-        published_at=row["transferDate"],
-    )
-    obs["document"]["source_handle"] = "fotmob"
-    obs["document"]["configured_direct_feed"] = False
-    obs["document"]["metadata"] = {
-        "structured_fotmob_transfer": True, "fotmob_row": row
-    }
-    decision = runtime.verify_observations([obs])
-    assert not decision.may_publish
-    assert "media.fotmob" not in decision.authority_source_ids
-
-
-def test_fotmob_player_id_prevents_shared_given_name_substitution(tmp_path):
-    """Regression: Gabriel Jesus must never resolve to Gabriel Magalhaes."""
-    collision_fpl = {
-        "teams": [{"id": 1, "name": "Arsenal", "short_name": "ARS"}],
-        "elements": [
-            {
-                "id": 4, "first_name": "Gabriel",
-                "second_name": "dos Santos Magalhães", "web_name": "Gabriel",
-                "team": 1,
-            },
-            {
-                "id": 27, "first_name": "Gabriel",
-                "second_name": "Fernando de Jesus", "web_name": "G.Jesus",
-                "team": 1,
-            },
-        ],
-    }
-    squad_registry.refresh_registry(collision_fpl)
-    rt = VerificationRuntime(
-        fpl_data=collision_fpl, database_path=tmp_path / "gabriel.sqlite3"
-    )
-    row = {
-        "name": "Gabriel Jesus", "playerId": 576165,
-        "position": {"label": "F"}, "transferDate": now_iso(),
-        "fromClub": "Arsenal", "fromClubFullName": "Arsenal", "fromClubId": 9825,
-        "toClub": "Barcelona", "toClubFullName": "Barcelona", "toClubId": 8634,
-        "fee": {"feeText": "fee", "value": 10_000_000},
-        "transferType": {"text": "contract"}, "onLoan": False,
-    }
-    text = _fotmob_transfer_text(row)
-    obs = observation(
-        title=text,
-        source_id="media.fotmob",
-        url="https://www.fotmob.com/leagues/47/transfers/premier-league?season=2026%2F2027",
-        story=_fotmob_legacy_story(row),
-        transport="FOTMOB",
-        published_at=row["transferDate"],
-    )
-    obs["document"]["source_handle"] = "fotmob"
-    obs["document"]["configured_direct_feed"] = False
-    obs["document"]["metadata"] = {
-        "structured_fotmob_transfer": True, "fotmob_row": row,
-    }
-
-    try:
-        decision = rt.verify_observations([obs])
-        assert not decision.may_publish
-        assert "media.fotmob" not in decision.authority_source_ids
-    finally:
-        rt.close()
-
-
-def test_fotmob_ingestion_keeps_every_premier_league_transfer(runtime, monkeypatch):
-    rows = [
-        {
-            "name": f"Player {index}", "playerId": 100_000 + index,
-            "transferDate": now_iso(),
-            "fromClub": "Arsenal", "fromClubFullName": "Arsenal",
-            "toClub": "Chelsea", "toClubFullName": "Chelsea",
-            "fee": {"feeText": "fee", "value": 1_000_000},
-        }
-        for index in range(205)
-    ]
-    payload = {"props": {"pageProps": {"transfers": {"data": rows}}}}
-    response = SimpleNamespace(
-        text=(
-            '<script id="__NEXT_DATA__" type="application/json">'
-            + json.dumps(payload)
-            + "</script>"
-        ),
-        raise_for_status=lambda: None,
-    )
-    monkeypatch.setattr(
-        "src.verification.ingestion.requests.get", lambda *args, **kwargs: response
-    )
-
-    items, successes, failures = _fetch_fotmob_transfers(
-        runtime, set(), datetime.now(timezone.utc).isoformat()
-    )
-    assert successes == 1
-    assert failures == []
-    assert len(items) == len(rows)
-    assert {item["_legacy_story"]["player"] for item in items} == {
-        row["name"] for row in rows
-    }
-
-
-def test_current_fotmob_route_ignores_stale_unpublished_destination_claim(runtime):
-    stale_claim = observation(
-        title="Deal agreed for Danny Welbeck to join Arsenal from Brighton",
-        source_id="media.the_guardian",
-        url="https://www.theguardian.com/football/welbeck-arsenal",
-        story=transfer_story(destination="Arsenal"),
-    )
-    first = runtime.verify_observations([stale_claim])
-    assert not first.may_publish
-
-    current = observation(
-        title="Danny Welbeck has joined Chelsea from Brighton. FotMob listed the transfer as completed.",
-        source_id="media.fotmob",
-        url="https://www.fotmob.com/leagues/47/transfers/premier-league?season=2026%2F2027",
-        story=transfer_story(destination="Chelsea"),
-    )
-    current["document"]["source_handle"] = "fotmob"
-    current["document"]["metadata"] = {
-        "structured_fotmob_transfer": True,
-        "fotmob_row": {"playerId": 10, "name": "Danny Welbeck"},
-    }
-    decision = runtime.verify_observations([current])
-    assert not decision.may_publish
-    assert "media.fotmob" not in decision.authority_source_ids
-
-
-def test_structured_fotmob_row_older_than_48_hours_stays_pending(runtime):
-    old = (datetime.now(timezone.utc) - timedelta(hours=49)).isoformat()
-    obs = observation(
-        title="Danny Welbeck has joined Chelsea from Brighton. FotMob listed the transfer as completed.",
-        source_id="media.fotmob",
-        url="https://www.fotmob.com/leagues/47/transfers/premier-league?season=2026%2F2027",
-        story={**transfer_story(), "event_time": old},
-        published_at=old,
-    )
-    obs["document"]["source_handle"] = "fotmob"
-    obs["document"]["metadata"] = {"structured_fotmob_transfer": True}
-    decision = runtime.verify_observations([obs])
-    assert decision.decision == DecisionType.PENDING
-    assert not decision.may_publish
-    assert "media.fotmob" not in decision.authority_source_ids
-
-
-def test_fotmob_text_without_structured_table_flag_uses_trusted_news_lane(runtime):
-    obs = observation(
-        title="Danny Welbeck has joined Chelsea from Brighton. FotMob listed the transfer as completed.",
-        source_id="media.fotmob",
-        url="https://www.fotmob.com/leagues/47/transfers/premier-league?season=2026%2F2027",
+        url="https://www.fotmob.com/leagues/47/transfers/premier-league",
         story=transfer_story(),
     )
     obs["document"]["source_handle"] = "fotmob"
     decision = runtime.verify_observations([obs])
-    assert decision.decision == DecisionType.PUBLISH, decision.reasons
-    assert decision.may_publish
-    assert decision.authority_kind == "trusted_fotmob_news"
-    assert decision.authority_source_ids == ["media.fotmob"]
-    assert "REPORTED TRANSFER" in decision.rendered_text
-    assert "OFFICIAL TRANSFER" not in decision.rendered_text
+    assert not decision.may_publish
+    assert "media.fotmob" not in decision.authority_source_ids
 
 
 # -- unrelated unresolved-subject claims must never share a story family ---

@@ -66,33 +66,6 @@ def render(value):
     return text
 
 
-def test_reported_transfer_template_exact():
-    text = render(
-        decision(
-            EventType.TRANSFER,
-            {
-                "subject_name": "Gerónimo Rulli",
-                "club_from_name": "Marseille",
-                "club_to_name": "Man City",
-                "structured_source": "fotmob_transfer_table",
-                "transfer_kind": "permanent",
-                "contract_length": "2030",
-            },
-            status=EventStatus.COMPLETED,
-            source_ids=["media.fotmob"],
-            authority_kind="structured_fotmob_reported_transfer",
-        )
-    )
-    assert text == (
-        "🚨 REPORTED TRANSFER — Gerónimo Rulli\n"
-        "Marseille → Man City\n"
-        "Deal — Permanent | Contract 2030\n"
-        "Status: COMPLETED\n"
-        "\n"
-        "Check the FPL impact before making your next transfer.\n"
-        "#FPL #FPLTransfers #ManCity"
-    )
-
 
 def test_official_transfer_uses_completed_status_and_three_hashtags():
     text = render(
