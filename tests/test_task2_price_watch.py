@@ -292,3 +292,60 @@ def test_run_rejects_empty_official_player_list(tmp_path, monkeypatch):
     assert len(report["families"]) == 4
     assert all(family["status"] == "BLOCKED" for family in report["families"])
     assert not (tmp_path / "state.json").exists()
+
+
+def official_price_fixture():
+    return {
+        "total_players": 1000000,
+        "events": [{"id": 1, "deadline_time": "2026-08-15T10:00:00Z"}],
+        "teams": [{"id": 1, "code": 3, "name": "Arsenal"},
+                  {"id": 2, "code": 8, "name": "Chelsea"}],
+        "elements": [
+            {"id": 1, "code": 101, "web_name": "Example Rise", "team": 1,
+             "now_cost": 75, "selected_by_percent": "10", "transfers_in_event": 30000,
+             "transfers_out_event": 10000},
+            {"id": 2, "code": 102, "web_name": "Example Drop", "team": 2,
+             "now_cost": 64, "selected_by_percent": "5", "transfers_in_event": 1000,
+             "transfers_out_event": 6000},
+        ],
+    }
+
+
+def test_price_post_uses_official_pressure_and_season_scoped_confirmations():
+    from src.rendering.price_watch import price_report, caption
+    data = official_price_fixture()
+    state = {"price_snapshot_season": "2026-27", "price_snapshot_observed_at": "2026-12-01T00:00:00Z",
+             "price_snapshot": {"1": {"code": 101, "now_cost": 74},
+                                "2": {"code": 999, "now_cost": 65}}}
+    report = price_report(data, state, "2026-12-01T12:00:00Z")
+    assert report["rises"][0]["pressure"] == 200.0
+    assert report["drops"][0]["pressure"] == -100.0
+    assert len(report["confirmed"]) == 1
+    assert report["confirmed"][0]["change_m"] == 0.1
+    assert "not guaranteed" in caption(report)
+    state["price_snapshot_season"] = "2025-26"
+    assert not price_report(data, state, "2026-12-01T12:00:00Z")["confirmed"]
+
+
+def test_price_post_dry_run_uses_two_equal_panels_and_no_publishing(tmp_path):
+    from PIL import Image
+    # Test media are explicit synthetic fixtures, never production fallback.
+    def media(row):
+        return Image.new("RGBA", (200, 200), "#BBBBBB"), Image.new("RGBA", (100, 100), "#FFFFFF")
+    post = task2.generate_price_post(official_price_fixture(), {}, "2026-12-01T12:00:00Z",
+                                     tmp_path, media=media, test_label=True)
+    with Image.open(post["graphic"]) as im:
+        assert im.size == (1920, 1080)
+        assert im.getpixel((30, 190)) == (0, 135, 81)
+        assert im.getpixel((1890, 190)) == (188, 32, 67)
+    assert "Example Rise" in (tmp_path / "price_watch.txt").read_text()
+    assert not (tmp_path / "task2_state.json").exists()
+
+
+def test_price_post_withholds_output_on_missing_official_media(tmp_path):
+    import pytest
+    with pytest.raises(ValueError, match="portrait or club badge missing"):
+        task2.generate_price_post(official_price_fixture(), {}, "2026-12-01T12:00:00Z",
+                                  tmp_path, media=lambda row: (None, None))
+    assert not (tmp_path / "price_watch.png").exists()
+    assert not (tmp_path / "price_watch.txt").exists()
