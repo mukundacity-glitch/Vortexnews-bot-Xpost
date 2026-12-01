@@ -34,8 +34,8 @@ def test_before_press_and_duplicate():
     p=[{"window_id":"first","scheduled_at":"2026-10-06T16:30:00Z"}]
     policy={"minimum_gap_minutes":20}
     c=weekly_candidate(B,EVENT,w,p,{},NOW,"snap",policy,CFG)
-    assert c.ready_at.isoformat()=="2026-10-06T16:10:00+00:00"
-    press=Candidate("press_conference","first",c.ready_at+timedelta(minutes=20),c.ready_at+timedelta(hours=1),"snap")
+    assert c.ready_at.isoformat()=="2026-10-06T15:50:00+00:00"
+    press=Candidate("press_conference","first",c.ready_at+timedelta(minutes=40),c.ready_at+timedelta(hours=1),"snap")
     rows=plan([c,press],now=NOW)
     assert rows[1]["scheduled_at"]==c.ready_at.isoformat()
     assert plan([c],now=NOW,published=[(c.key,NOW)])[0]["status"]=="duplicate_or_unresolved"
@@ -52,3 +52,13 @@ def test_native_preview(tmp_path,monkeypatch):
         assert im.size==(3840,2160)
         assert im.getpixel((0,0))==(246,245,250)
         im.verify()
+
+
+def test_polling_delay_still_safe():
+    w=[{"window_id":"first","event_id":4,"reference_type":"fpl_deadline"}]
+    p=[{"window_id":"first","scheduled_at":"2026-10-06T16:30:00Z"}]
+    policy={"minimum_gap_minutes":20}
+    late=datetime(2026,10,6,16,0,tzinfo=timezone.utc)
+    c=weekly_candidate(B,EVENT,w,p,{},late,"snap",policy,CFG)
+    assert plan([c],now=late)[0]["scheduled_at"]==late.isoformat()
+    assert weekly_candidate(B,EVENT,w,p,{},late+timedelta(minutes=11),"snap",policy,CFG) is None

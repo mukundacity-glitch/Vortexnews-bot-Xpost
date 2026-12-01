@@ -63,12 +63,13 @@ def weekly_candidate(bootstrap,event,windows,press_plan,state,now,snapshot_id,po
         return None
     gap=timedelta(minutes=max(cfg["lead_minutes"],policy["minimum_gap_minutes"]))
     target=parse_time(press["scheduled_at"])-gap
-    # Only the target or an earlier safe slot is allowed; never move after press.
-    if now>target:
+    cutoff=parse_time(press["scheduled_at"])-timedelta(minutes=policy["minimum_gap_minutes"])
+    # A bounded retry window accommodates polling delays without moving after press.
+    if now>cutoff:
         return None
     season=min(parse_time(e["deadline_time"]) for e in bootstrap["events"]).date().isoformat()
     return Candidate("expert_consensus",f"{season}:event:{event['id']}",target,
-                     target+timedelta(seconds=1),snapshot_id)
+                     cutoff+timedelta(seconds=1),snapshot_id)
 
 
 def caption(data):
