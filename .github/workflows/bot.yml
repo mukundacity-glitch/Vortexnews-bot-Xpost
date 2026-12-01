@@ -44,9 +44,10 @@ jobs:
           python - <<'PY'
           from PIL import Image
           with Image.open("queue/dryrun/five-fpl-picks.png") as image:
+              image.verify()
+          with Image.open("queue/dryrun/five-fpl-picks.png") as image:
               assert image.size == (1920, 1080)
               assert image.getpixel((0, 0)) == (255, 255, 255)
-              image.verify()
           PY
       - uses: actions/upload-artifact@v4
         with:
