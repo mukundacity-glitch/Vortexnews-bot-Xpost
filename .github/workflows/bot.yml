@@ -1,172 +1,33 @@
-name: 01 - Official FPL Availability Bot
-
-# Near real-time official FPL player availability monitor.
-# GitHub scheduling is best-effort; Python owns freshness, deduplication and
-# posting limits. Only verified FPL API injury/suspension news can be posted.
+name: 01 - FPL VORTEX Three Post Dry Run
+# Deliberately manual-only until the backup tag, provider and renderer gates pass.
 on:
-  schedule:
-    - cron: "*/20 * * * *"
   workflow_dispatch: {}
-  push:
-    branches: [main]
 permissions:
-  contents: write
-  actions: write  # required for the cache-pruning step (gh cache delete)
-
+  contents: read
 concurrency:
-  group: fpl-vortex-bot
+  group: fpl-vortex-three-post-dryrun
   cancel-in-progress: false
 jobs:
-  run-bot:
-    if: ${{ vars.BOT_PAUSED != 'true' }}
+  dry-run:
     runs-on: ubuntu-latest
-
+    timeout-minutes: 15
     env:
-      BOT_PAUSED: ${{ vars.BOT_PAUSED }}
-
+      DRY_RUN: "true"
+      ENABLE_AUTOPOST: "false"
     steps:
-      - name: Enable near real-time monitor
-        id: window
-        run: |
-          echo "should_run=true" >> "$GITHUB_OUTPUT"
-          echo "Checking for new official FPL player availability and suspension updates."
-
-      - name: Checkout
-        if: steps.window.outputs.should_run == 'true'
-        uses: actions/checkout@v4
-
-      - name: Restore V2 verification database
-        if: steps.window.outputs.should_run == 'true'
-        uses: actions/cache@v4
+      - uses: actions/checkout@v4
         with:
-          path: |
-            data/verification.sqlite3
-            data/posted_news.json
-          key: verification-v2-${{ github.repository_id }}-${{ github.run_id }}
-          restore-keys: |
-            verification-v2-${{ github.repository_id }}-
-
-      - name: Prune old V2 database caches
-        if: steps.window.outputs.should_run == 'true'
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          mapfile -t old_caches < <(
-            gh cache list --repo "${{ github.repository }}" \
-              --key "verification-v2-${{ github.repository_id }}-" \
-              --sort created_at --order desc --json id --jq '.[].id' \
-              | tail -n +6
-          )
-          for id in "${old_caches[@]:-}"; do
-            [ -n "$id" ] && gh cache delete "$id" --repo "${{ github.repository }}" || true
-          done
-
-      - name: Set up Python
-        if: steps.window.outputs.should_run == 'true'
-        uses: actions/setup-python@v5
+          persist-credentials: false
+      - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-
-      - name: Install dependencies
-        if: steps.window.outputs.should_run == 'true'
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
-
-      - name: Mandatory verification test gate
-        if: steps.window.outputs.should_run == 'true'
-        run: python -m pytest -q
-
-      - name: Run bot
-        id: run
-        if: steps.window.outputs.should_run == 'true'
-        env:
-          X_AUTH_TOKEN: ${{ secrets.X_AUTH_TOKEN }}
-          X_CT0_TOKEN: ${{ secrets.X_CT0_TOKEN }}
-          X_POST_AUTH_TOKEN: ${{ secrets.X_POST_AUTH_TOKEN }}
-          X_POST_CT0_TOKEN: ${{ secrets.X_POST_CT0_TOKEN }}
-          ENABLE_AUTOPOST: ${{ vars.ENABLE_AUTOPOST || 'true' }}
-          VERIFICATION_V2_LIVE: ${{ vars.VERIFICATION_V2_LIVE || 'true' }}
-          DRY_RUN: ${{ vars.DRY_RUN || 'false' }}
-          VERIFICATION_V2_ALLOW_DB_REBUILD: ${{ vars.VERIFICATION_V2_ALLOW_DB_REBUILD }}
-          LIVE_EVENT_SCOPE: injury,suspension
-          SAVE_DRAFTS_TO_DISK: false
-          MAX_POSTS_PER_RUN: 2
-          MAX_POSTS_PER_HOUR: 4
-          DAILY_POST_LIMIT: 16
-          POST_JITTER_MIN_S: 90
-          POST_JITTER_MAX_S: 240
-          COOLDOWN_FLAGGED_MIN: 180
-          COOLDOWN_RATELIMIT_MIN: 30
-        run: |
-          set +e
-          python main.py
-          code=$?
-          if [ $code -ne 0 ]; then
-            echo "First attempt failed (exit $code) — retrying once after 30s"
-            sleep 30
-            python main.py
-            code=$?
-          fi
-          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
-          exit $code
-
-      - name: Save generated cards for inspection
-        if: always() && steps.window.outputs.should_run == 'true'
-        uses: actions/upload-artifact@v4
+      - run: pip install -r requirements.txt
+      - run: python -m pytest -q
+      - run: python -m compileall -q src task2_price_watch.py tools/three_post_dryrun.py
+      - run: python -m tools.three_post_dryrun
+      - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: cards-${{ github.run_id }}
-          retention-days: 5
-          if-no-files-found: ignore
-          path: |
-            queue/pending/*.png
-            queue/dryrun/*.png
-
-      - name: Save run status for inspection
-        if: always() && steps.window.outputs.should_run == 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: run-status-${{ github.run_id }}
-          retention-days: 14
-          if-no-files-found: ignore
-          path: data/last_run_status.json
-
-      - name: Verification V2 shadow report
-        if: steps.window.outputs.should_run == 'true'
-        run: python tools/v2_report.py || true
-
-      - name: Persist state (dedup, daily count, deferred queue)
-        if: steps.window.outputs.should_run == 'true'
-        run: |
-          git config user.name "fpl-vortex-bot"
-          git config user.email "bot@users.noreply.github.com"
-          git add data/posted_news.json 2>/dev/null || true
-          git add posted_news.json fpl_player_state.json 2>/dev/null || true
-          if git diff --cached --quiet; then
-            echo "No state changes to commit."
-          else
-            git commit -m "update bot state [skip ci]"
-            pushed=""
-            for i in 1 2 3 4 5; do
-              if git push; then pushed=1; break; fi
-              echo "push rejected (attempt $i) — rebasing on origin/main and retrying"
-              git pull --rebase --autostash -X ours origin main || git rebase --abort || true
-              sleep 3
-            done
-            if [ -z "$pushed" ]; then
-              echo "WARNING: could not push bot state after retries; will re-attempt next run."
-            fi
-          fi
-
-      - name: Check X delivery result
-        if: always() && steps.run.outcome == 'success'
-        run: python tools/check_posting_result.py
-
-      - name: List published posts with date and time
-        if: always() && steps.window.outputs.should_run == 'true'
-        continue-on-error: true
-        env:
-          X_POST_AUTH_TOKEN: ${{ secrets.X_POST_AUTH_TOKEN }}
-          X_POST_CT0_TOKEN: ${{ secrets.X_POST_CT0_TOKEN }}
-        run: python tools/check_x_posting.py
+          name: three-post-dryrun
+          path: queue/dryrun/
+          if-no-files-found: warn
