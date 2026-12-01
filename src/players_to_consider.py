@@ -12,11 +12,10 @@ from src.market_odds import _utc, fetch_market_odds
 from src.projected_goals import _archive_matches, market_rows
 
 FPL_PLAYER_URL = "https://fantasy.premierleague.com/api/element-summary/{}/"
-CATEGORIES = ("Premium attacker", "Premium attacker", "Budget attacker", "Budget attacker", "Defensive pick")
-PRIORITY_OPPONENTS = {"HUL", "COV", "IPS"}
+CATEGORIES = ("Must Haves", "Strong Buys", "Smart Picks", "Value Plays", "Punts")
+TIER_TAGS = ("PRIORITY", "BUY", "HOLD/BUY", "VALUE", "DIFFERENTIAL")
 PREMIUM_PRICE = 80
 MODEL_VERSION = "fpl-minutes-market-and-results-v1"
-FREE_MINUTES = (10, 30, 50)
 
 
 def number(value):
@@ -29,42 +28,6 @@ def number(value):
 def upcoming(snapshot):
     return [e["id"] for e in sorted(snapshot["bootstrap"]["events"], key=lambda e: e["id"])
             if e["id"] >= snapshot["next_gameweek"]][:5]
-
-
-def eligible_post_slots(snapshot, now, seen):
-    """Return previously unposted slots when the caller runs a free-minute tick.
-
-    The target is rounded to the first free trigger at or after it. Late
-    runners may execute inside the same ten-minute interval. The end of that
-    interval leaves room before the availability workflow is triggered.
-    """
-    now = now.astimezone(timezone.utc)
-    if now.minute % 20 < 10:
-        return []
-    event = snapshot["next_gameweek"]
-    fixtures = snapshot["fixtures"]
-    next_kickoffs = [_utc(f["kickoff_time"]) for f in fixtures if f.get("event") == event
-                     and f.get("kickoff_time") and not f.get("finished")]
-    if not next_kickoffs:
-        return []
-    kickoff = min(next_kickoffs)
-    first = next(e for e in snapshot["bootstrap"]["events"] if e["id"] == 1)
-    season = _utc(first["deadline_time"]).date().isoformat()
-    targets = []
-    previous = next((e for e in snapshot["bootstrap"]["events"] if e["id"] == event-1), None)
-    previous_fixtures = [f for f in fixtures if f.get("event") == event-1 and f.get("kickoff_time")]
-    if (previous and previous.get("finished") is True and previous_fixtures
-            and all(f.get("finished") is True for f in previous_fixtures)
-            and now < kickoff):
-        targets.append("gw-finished")
-    lead = kickoff - timedelta(hours=24)
-    planned = next(lead.replace(second=0, microsecond=0) + timedelta(minutes=offset)
-                   for offset in range(22)
-                   if (lead.minute+offset) % 60 in FREE_MINUTES
-                   and lead.replace(second=0, microsecond=0)+timedelta(minutes=offset) >= lead)
-    if planned <= now < planned + timedelta(minutes=10):
-        targets.insert(0, "24h-before-kickoff")
-    return [f"{season}:gw{event}:{slot}" for slot in targets if f"{season}:gw{event}:{slot}" not in seen]
 
 
 def forecast_lookup(payload, now):
@@ -306,7 +269,7 @@ def select(snapshot, history, projections, verified_markets, now, archive_path=M
             continue
         if last_minutes < 220:
             continue
-        target = any(opponent in PRIORITY_OPPONENTS for _, opponent, *_ in next_fixtures)
+        target = any(fixture[3] <= 2 for fixture in next_fixtures)
         attack = sum(row["goals"] for row in next_markets)
         cs = sum(row["cs"] for row in next_markets)
         fdr = sum(fixture[3] for fixture in next_fixtures) / len(next_fixtures)
@@ -325,48 +288,36 @@ def select(snapshot, history, projections, verified_markets, now, archive_path=M
             "rank": score, "reason": "priority fixture" if target else ("clean sheets" if pos == 2 else "form and fixtures"),
         })
 
-    groups = ("premium", "premium", "budget", "budget", "defensive")
-    slots = [sorted(candidates[group], key=lambda row: (-row["rank"], row["id"])) for group in groups]
-    # Pin high-demand/EO candidates and fill remaining slots in quality order.
-    # Trying both required tags together also handles separate category slots.
-    required = [high_demand] + ([high_eo] if high_eo else [])
-    best = None
+    pool = [row for options in candidates.values() for row in options]
+    if not pool:
+        raise ValueError("No verified players meet the availability, forecast and minutes gates")
+    return gw, tier_candidates(pool)
 
-    def fill(pins):
-        nonlocal best
-        chosen = [pins.get(i) for i in range(len(slots))]
-        used = {row["id"] for row in pins.values()}
-        for i, options in enumerate(slots):
-            if chosen[i] is None:
-                chosen[i] = next((row for row in options if row["id"] not in used), None)
-                if chosen[i] is None:
-                    return
-                used.add(chosen[i]["id"])
-        quality = math.fsum(row["rank"] for row in chosen)
-        if best is None or quality > best[0]:
-            best = quality, chosen
 
-    def place(index, pins):
-        if index == len(required):
-            fill(pins)
-            return
-        if any(row["id"] in required[index] for row in pins.values()):
-            place(index+1, pins)
-            return
-        used = {row["id"] for row in pins.values()}
-        for i, options in enumerate(slots):
-            if i not in pins:
-                for row in options:
-                    if row["id"] in required[index] and row["id"] not in used:
-                        place(index+1, {**pins, i: row})
+def tier_candidates(pool, maximum_per_tier=4):
+    """Rank distinct eligible players; no forced punts or unverified recommendations.
 
-    place(0, {})
-    if best is None:
-        raise ValueError("No five distinct verified picks meet category, minutes and transfer/EO requirements")
-    chosen = best[1]
-    for start in (0, 2):
-        chosen[start:start+2] = sorted(chosen[start:start+2], key=lambda row: (-row["rank"], row["id"]))
-    return gw, [{**row, "category": title} for title, row in zip(CATEGORIES, chosen, strict=True)]
+    Reserve at least one candidate for each tier when coverage permits. A punt
+    must be at most 10% owned. Tiers use relative model ranking, not guarantees.
+    """
+    remaining = {row["id"]: row for row in pool}
+    quota = min(maximum_per_tier, max(1, len(remaining)//len(CATEGORIES)))
+    selected = {}
+    # Reserve low ownership candidates before other tiers can consume them.
+    def take(index, eligible, key, limit=quota):
+        rows = sorted((r for r in remaining.values() if eligible(r)),
+                      key=lambda r: (-key(r), r["id"]))[:limit]
+        selected[index] = rows
+        for row in rows:
+            remaining.pop(row["id"])
+    # Take strong overall picks first but preserve a differential if possible.
+    take(0, lambda r: True, lambda r: r["rank"])
+    take(1, lambda r: True, lambda r: r["rank"])
+    take(4, lambda r: r["ownership"] <= 10, lambda r: r["rank"])
+    take(2, lambda r: True, lambda r: r["xpts5"])
+    take(3, lambda r: True, lambda r: r["xpts1"]/r["price"])
+    return [{**row, "category": category, "tag": TIER_TAGS[i]}
+            for i, category in enumerate(CATEGORIES) for row in selected[i]]
 
 
 def fetch_history(player_id):
@@ -379,29 +330,23 @@ def fetch_history(player_id):
 
 
 def caption(gameweek, picks):
-    footer = "\n#FPL #FPLVORTEX"
-    for name_limit in (24, 14, 12, 10):
-        lines = [f"GW{gameweek} FIVE FPL PICKS | xPts1"]
-        for label, player in zip(("P", "P", "B", "B", "D"), picks, strict=True):
-            opponent = player["strip"][0][1][0][1]
-            name = player["name"]
-            if len(name) > name_limit:
-                name = name[:name_limit-1] + "…"
-            demand = f"+{player['transfers_in_event']/1000:.0f}k" if player["transfers_in_event"] >= 1000 else f"+{player['transfers_in_event']:.0f}"
-            eo_text = f" EO{player['eo']:.0f}%" if player["eo"] is not None and player["eo"] >= 30 else ""
-            lines.append(f"{label} {name} £{player['price']:.1f} {player['xpts1']:.1f} "
-                         f"{opponent} {player['last_minutes']}m {demand}{eo_text}")
-        text = "\n".join(lines) + footer
-        if len(text) <= 280:
-            return text
-    raise ValueError("Five-pick X caption exceeds 280 characters")
+    lines = [f"GW{gameweek} | PLAYERS TO CONSIDER"]
+    for category in CATEGORIES:
+        row = next((p for p in picks if p["category"] == category), None)
+        if row:
+            lines.append(f"{category}: {row['name'][:22]} ({row['xpts1']:.1f} xPts)")
+    lines.extend(["Model estimates • Official FPL + market inputs", "#FPL #FPLVORTEX"])
+    text = "\n".join(lines)
+    if len(text) > 280:
+        text = f"GW{gameweek} | PLAYERS TO CONSIDER\n{len(picks)} verified candidates across five tiers. Model estimates, not guarantees.\n#FPL #FPLVORTEX"
+    return text
 
 
 def main():
     import argparse
     from src.rendering.players_to_consider import player_asset, render
 
-    parser = argparse.ArgumentParser(description="Render a read-only #69 Five FPL Picks draft")
+    parser = argparse.ArgumentParser(description="Render a read-only five-tier #69 Players to Consider draft")
     parser.add_argument("--projections", type=Path, help="Optional trusted fixture-level xPts snapshot JSON")
     parser.add_argument("--snapshot-output", type=Path, help="Write the validated fixture-level xPts snapshot")
     parser.add_argument("--eo", type=Path, help="Optional verified gameweek EO counts JSON")

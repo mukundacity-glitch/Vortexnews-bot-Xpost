@@ -5,7 +5,7 @@ import json
 from PIL import Image, ImageColor
 import pytest
 
-from src.players_to_consider import build_forecasts, caption, eligible_post_slots, forecast_lookup, select, verified_eo
+from src.players_to_consider import build_forecasts, caption, forecast_lookup, select, tier_candidates, verified_eo
 from src.rendering.players_to_consider import FDR, SIZE, font, player_asset, render
 
 NOW = datetime(2026, 12, 1, 20, tzinfo=timezone.utc)
@@ -50,20 +50,21 @@ def inputs(tmp_path):
 
 def test_data_and_layout(inputs, tmp_path):
     gw, picks = select(*inputs)
-    assert gw == 7 and [p["id"] for p in picks] == [1, 2, 4, 3, 5]
-    assert picks[0]["price"] == 8 and picks[3]["price"] == 7.9
+    assert gw == 7 and len({p["id"] for p in picks}) == len(picks) == 4
+    assert {p["category"] for p in picks} == {"Must Haves", "Strong Buys", "Smart Picks", "Value Plays"}
+    assert all(p["price"] > 0 for p in picks)
     assert all(p["eo"] is None and p["xpts1"] == 4.2 and p["xpts5"] == pytest.approx(21) for p in picks)
     assert all(p["last_minutes"] == 264 and p["last_points"] == 15 for p in picks)
     assert len(picks[0]["strip"][1][1]) == 2 and picks[0]["strip"][2] == (9, [])
     assert all(p["reason"] == "priority fixture" for p in picks)
-    assert all(f"Player {i}" in caption(gw, picks) for i in range(1, 6))
+    assert "PLAYERS TO CONSIDER" in caption(gw, picks)
     assert len(caption(gw, picks)) <= 280
     output = tmp_path / "five-picks-test.png"
     render(picks, gw, output, portrait_loader=lambda _: Image.new("RGBA", (80, 150), "navy"))
     with Image.open(output) as result:
         assert result.size == SIZE
-        assert result.getpixel((0, 0)) == (255, 255, 255)
-        assert result.getpixel((51, 139)) == ImageColor.getrgb("#D4AF37")
+        assert result.getpixel((10, 400)) == (255, 255, 255)
+        assert result.getpixel((51, 140)) == ImageColor.getrgb("#EFA8B7")
     assert font(25).getname() == ("DejaVu Sans", "Condensed Bold")
 
 
@@ -78,7 +79,7 @@ def test_fdr_colors(fdr, fill, ink):
 def test_missing_second_fixture_projection_blocks(inputs):
     snapshot, _, forecasts, *_ = inputs
     forecasts["projections"] = [p for p in forecasts["projections"] if p["fixture_id"] != 6]
-    with pytest.raises(ValueError, match="No five distinct"):
+    with pytest.raises(ValueError, match="No verified players"):
         select(*inputs)
     assert snapshot["next_gameweek"] == 7
 
@@ -116,7 +117,7 @@ def test_build_xpts_from_official_rates_and_minutes(inputs):
             row["element"] = p["id"]
     result = build_forecasts(snapshot, history, market, now, archive)
     gw, picks = select(snapshot, history, result, market, now, archive)
-    assert gw == 7 and len(picks) == 5
+    assert gw == 7 and len(picks) == 4
     assert all(0 < pick["xpts1"] < pick["xpts5"] for pick in picks)
     assert all(row["player_id"] != 6 for row in result["projections"])
     assert not any(row["gw"] == 9 for row in result["projections"])
@@ -124,14 +125,13 @@ def test_build_xpts_from_official_rates_and_minutes(inputs):
     assert all(pick["xpts1"] != pick["form"] for pick in picks)
 
 
-def test_schedule_uses_finished_flag_kickoff_and_stable_dedup_keys(inputs):
-    snapshot = inputs[0]
-    next_fixture = next(f for f in snapshot["fixtures"] if f["event"] == 7)
-    next_fixture["kickoff_time"] = "2026-12-03T17:30:00Z"
-    after = datetime(2026, 12, 2, 16, 10, tzinfo=timezone.utc)
-    key = "2026-08-22:gw7:gw-finished"
-    assert eligible_post_slots(snapshot, after, set()) == [key]
-    assert eligible_post_slots(snapshot, after, {key}) == []
-    lead = datetime(2026, 12, 2, 17, 30, tzinfo=timezone.utc)
-    assert eligible_post_slots(snapshot, lead, {key}) == ["2026-08-22:gw7:24h-before-kickoff"]
-    assert eligible_post_slots(snapshot, lead + timedelta(minutes=10), {key}) == []
+
+
+def test_tiers_are_unique_and_punts_are_low_owned():
+    pool=[{"id": i, "rank": 30-i, "ownership": 5 if i>15 else 25,
+           "xpts1": 8-i/10, "xpts5": 35-i, "price": 5+i/10}
+          for i in range(1,21)]
+    picks=tier_candidates(pool)
+    assert len(picks)==len({p["id"] for p in picks})==20
+    assert {p["category"] for p in picks}=={"Must Haves","Strong Buys","Smart Picks","Value Plays","Punts"}
+    assert all(p["ownership"]<=10 for p in picks if p["category"]=="Punts")
