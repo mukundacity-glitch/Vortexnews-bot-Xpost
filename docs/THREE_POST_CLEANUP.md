@@ -29,3 +29,6 @@ Outstanding before merge:
 
 ## Follow-up
 The initial CI suite returned 504 passed, 4 failed. The four failures asserted obsolete workflow behavior (automatic legacy polling and direct main pushes); assertions are replaced by dry-run safety checks, while other historical regression tests remain. CI now runs targeted lint and generates a clearly marked offline press-template fixture preview using existing artwork. This is not a verified news graphic. Other final graphics remain blocked by missing approved renderers and source data. The dry-run fetcher uses bounded retries.
+
+## Backup tag follow-up
+A narrowly scoped CI job requests the exact authorized backup tag from the verified backup branch. It cannot rewrite an existing tag, and it does not update main. Actual success must be verified before deleting files.
