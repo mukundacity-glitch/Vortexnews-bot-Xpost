@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, time, timezone
 from zoneinfo import ZoneInfo
 
-PRIORITY = {"press_conference": 0, "projected_goals": 1, "players_to_consider": 2, "price_change": 3, "expert_consensus": 4}
+PRIORITY = {"press_conference": 0, "projected_goals": 1, "players_to_consider": 2, "price_change": 3, "expert_consensus": 4, "xgi_review": 5}
 UTC = timezone.utc
 
 

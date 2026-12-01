@@ -51,6 +51,7 @@ def test_native_preview(tmp_path,monkeypatch):
     with Image.open(output) as im:
         assert im.size==(3840,2160)
         assert im.getpixel((0,0))==(246,245,250)
+    with Image.open(output) as im:
         im.verify()
 
 

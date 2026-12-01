@@ -1,4 +1,4 @@
-"""Manual dry-run data audit for the five approved post families.
+"""Manual dry-run data audit for the six approved post families.
 
 Never imports or invokes an X publisher. The local file lock and state are
 only durable on a persistent filesystem; Actions artifacts are NOT a
@@ -13,6 +13,8 @@ import os
 from time import sleep
 
 import task2_price_watch as task2
+from src.xgi_review import completed_event, build as build_xgi, candidate as xgi_candidate, caption as xgi_caption
+from src.rendering.xgi_review import render as render_xgi
 from src.expert_consensus import validate_feed, weekly_candidate, caption as expert_caption
 from src.rendering.expert_consensus import render as render_experts
 from src.players_to_consider import transfer_observation, select, morning_candidate, caption as players_caption
@@ -61,6 +63,8 @@ def locked_run():
     (ROOT / "04_players_to_consider.caption.txt").unlink(missing_ok=True)
     (ROOT / "05_expert_consensus.png").unlink(missing_ok=True)
     (ROOT / "05_expert_consensus.caption.txt").unlink(missing_ok=True)
+    (ROOT / "06_post_gameweek_xgi.png").unlink(missing_ok=True)
+    (ROOT / "06_post_gameweek_xgi.caption.txt").unlink(missing_ok=True)
     bootstrap, boot_error = fetch_with_backoff(task2.FPL_BOOTSTRAP)
     fixtures, fixture_error = fetch_with_backoff(task2.FPL_FIXTURES)
     report = {"mode": "dry_run_only", "observed_at": now.isoformat(),
@@ -70,7 +74,7 @@ def locked_run():
             or not isinstance(bootstrap.get("elements"), list)
             or not isinstance(bootstrap.get("events"), list)):
         report["posts"] = {kind: {"status": "blocked", "reason": "Missing official FPL data"}
-                           for kind in ("price_change", "press_conference", "projected_goals", "players_to_consider", "expert_consensus")}
+                           for kind in ("price_change", "press_conference", "projected_goals", "players_to_consider", "expert_consensus", "xgi_review")}
         atomic_json(ROOT / "schedule.json", report)
         return report
     snapshot = {"observed_at": now.isoformat(), "bootstrap": bootstrap, "fixtures": fixtures}
@@ -201,7 +205,10 @@ def locked_run():
     (ROOT / "04_players_to_consider.png").unlink(missing_ok=True)
     (ROOT / "04_players_to_consider.caption.txt").unlink(missing_ok=True)
     experts = None
-    report['posts']['expert_consensus'] = {'status':'blocked','reason':expert_error}
+    xgi = None
+    xgi_cfg = json.loads(Path('config/xgi_review.json').read_text())
+    report['posts']['xgi_review'] = {'status':'awaiting_gameweek_completion'}
+    report['posts']['expert_consensus'] = {'status':'awaiting_source_update','reason':expert_error,'retry_on_next_run':True}
     state_path = ROOT / "scheduler.state.json"
     try:
         prior = json.loads(state_path.read_text()) if state_path.exists() else {}
@@ -212,6 +219,17 @@ def locked_run():
             raise ValueError("invalid state structure")
         state, observed_changes = observe(prior,fixtures,{str(k):v["now_cost"] for k,v in prices.items()},now,zone)
         extra = []
+        try:
+            completed = completed_event(bootstrap,fixtures)
+            if completed:
+                xgi = build_xgi(bootstrap,completed,xgi_cfg)
+                review, note = xgi_candidate(bootstrap,completed,state,now,snapshot_id,policy,xgi_cfg)
+                if review:
+                    extra.append(review)
+                report["posts"]["xgi_review"] = {"status":"preview_only","data":xgi,"reason":note}
+        except (ValueError,KeyError,TypeError) as exc:
+            xgi = None
+            report["posts"]["xgi_review"] = {"status":"blocked","reason":str(exc)}
         if expert_payload is not None and next_event:
             try:
                 experts = validate_feed(expert_payload,bootstrap,next_event,now,expert_cfg)
@@ -222,7 +240,7 @@ def locked_run():
                     "reason":None if candidate else "No safe slot before press"}
             except (ValueError,KeyError,TypeError) as exc:
                 experts = None
-                report["posts"]["expert_consensus"] = {"status":"blocked","reason":str(exc)}
+                report["posts"]["expert_consensus"] = {"status":"awaiting_source_update","reason":str(exc),"retry_on_next_run":True}
         try:
             transfer_state, counts, transfer_label = transfer_observation(prior,bootstrap,now,zone)
             state["players_transfers"] = transfer_state
@@ -267,6 +285,17 @@ def locked_run():
         projection = None
         pairs = None
         experts = None
+        xgi = None
+    if xgi:
+        try:
+            path = render_xgi(xgi,bootstrap,snapshot["observed_at"],zone,ROOT)
+            cap = xgi_caption(xgi)
+            (ROOT / "06_post_gameweek_xgi.caption.txt").write_text(cap+"\n",encoding="utf-8")
+            report["posts"]["xgi_review"].update(preview=path,caption=cap)
+        except (ValueError,OSError,RuntimeError) as exc:
+            (ROOT / "06_post_gameweek_xgi.png").unlink(missing_ok=True)
+            report["posts"]["xgi_review"].update(status="blocked_graphic",reason=str(exc))
+            report["schedule"] = [r for r in report["schedule"] if r["post_type"]!="xgi_review"]
     if experts:
         try:
             path = render_experts(experts,bootstrap,zone,ROOT)
