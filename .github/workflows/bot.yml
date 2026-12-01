@@ -35,23 +35,24 @@ jobs:
           python-version: "3.11"
       - run: python -m pip install -r requirements.txt
       - run: python -m pytest -q tests/test_players_to_consider.py
-      - name: Verify the existing odds credential and quote freshness
+      - name: Build the official-data #69 dry run
         env:
           ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
+        run: python -m src.players_to_consider --output queue/dryrun/five-fpl-picks.png
+      - name: Validate the draft image
         run: |
           python - <<'PY'
-          from datetime import datetime, timezone
-          from src.fpl_feed import fetch_analysis_snapshot
-          from src.market_odds import fetch_market_odds
-          from src.projected_goals import market_rows
-          snapshot = fetch_analysis_snapshot()
-          snapshot["bootstrap"]["events"] = [
-              {**event, "is_current": False} for event in snapshot["bootstrap"]["events"]
-          ]
-          payload = fetch_market_odds()
-          gw, rows, stamp = market_rows(snapshot, payload, datetime.now(timezone.utc))
-          print(f"GW{gw}: {sum(row['opponent'] is not None for row in rows)//2} verified fixtures; oldest quote {stamp.isoformat()}")
+          from PIL import Image
+          with Image.open("queue/dryrun/five-fpl-picks.png") as image:
+              assert image.size == (1920, 1080)
+              assert image.getpixel((0, 0)) == (255, 255, 255)
+              image.verify()
           PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: five-fpl-picks-dry-run
+          path: queue/dryrun/five-fpl-picks.png
+          retention-days: 2
 
   run-bot:
     if: ${{ github.event_name != 'pull_request' && vars.BOT_PAUSED != 'true' }}
