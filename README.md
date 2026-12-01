@@ -19,3 +19,21 @@ legacy news or press command is enabled. Full dependency refactoring, production
 durable state, verified source integration and final previews remain incomplete.
 
 See [cleanup status](docs/THREE_POST_CLEANUP.md) and [price and projections](docs/TASK2_PRICE_WATCH.md).
+
+## Press Conference Update (draft)
+
+The central dry-run command re-fetches official FPL events and fixtures on every
+run, groups current/next unfinished events by Eastern matchday, and applies
+`POST_OFFSET_HOURS` (default 1.5) to the first deadline or later first kickoff.
+See `config/press_schedule.json`. The saved schedule includes discrepancy flags,
+cutoffs, daytime adjustments and per-club readiness. FPL Tilt public pre-match
+reports are used only for reported completion; exact times and independently
+verified injury summaries are not supplied by this adapter. Unknowns stay
+awaiting confirmation. No fixed gameweek or fixture is used by runtime code.
+
+Run `python -m tools.three_post_dryrun`. It writes the shared snapshot and
+provisional schedule under `queue/dryrun/`. Historical review JSON is not used
+as runtime data. CI renders the existing press template with labelled fixtures.
+A durable cross-run ledger, exact-time source adapter, verified news/crest
+pipeline and final data-driven graphic remain prerequisites for live publishing.
+No live publishing enabled; the other two post adapters are unchanged.

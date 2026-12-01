@@ -31,7 +31,7 @@ jobs:
       - name: Lint new scheduler code
         run: |
           pip install ruff==0.11.13
-          python -m ruff check --select E9,F63,F7,F82,F401 src/central_scheduler.py tools/three_post_dryrun.py tools/press_template_preview.py tests/test_central_scheduler.py
+          python -m ruff check --select E9,F63,F7,F82,F401 src/central_scheduler.py tools/three_post_dryrun.py tools/press_template_preview.py tests/test_central_scheduler.py src/press_schedule.py src/press_reports.py tests/test_press_schedule.py tests/test_press_reports.py
       - name: Render existing press template with non-publishable fixture
         run: python -m tools.press_template_preview
       - name: Upload press template preview

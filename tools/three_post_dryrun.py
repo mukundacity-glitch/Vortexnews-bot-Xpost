@@ -4,7 +4,7 @@ Never imports or invokes an X publisher. The local file lock and state are
 only durable on a persistent filesystem; Actions artifacts are NOT a
 production cross-run ledger. Missing inputs produce blocked statuses.
 """
-from datetime import datetime, timezone, time
+from datetime import datetime, timezone
 from pathlib import Path
 import fcntl
 import hashlib
@@ -13,8 +13,9 @@ import os
 from time import sleep
 
 import task2_price_watch as task2
-from src.central_scheduler import plan
-from src.fpl_deadline import next_fpl_deadline
+from src.press_schedule import event_windows
+from src.press_reports import parse_reports
+import requests
 
 ROOT = Path(os.getenv("VORTEX_DRYRUN_DIR", "queue/dryrun"))
 
@@ -59,6 +60,25 @@ def locked_run():
     snapshot = {"observed_at": now.isoformat(), "bootstrap": bootstrap, "fixtures": fixtures}
     solio, solio_error = fetch_with_backoff(task2.SOLIO_URL)
     snapshot["solio"] = solio
+    policy = json.loads(Path("config/press_schedule.json").read_text(encoding="utf-8"))
+    policy["post_offset_hours"] = float(os.getenv("POST_OFFSET_HOURS", policy["post_offset_hours"]))
+    policy["minimum_gap_minutes"] = int(os.getenv("VORTEX_MIN_GAP_MINUTES", policy["minimum_gap_minutes"]))
+    policy["timezone"] = os.getenv("VORTEX_TIMEZONE", policy["timezone"])
+    policy["daytime_start"] = os.getenv("VORTEX_DAY_START", policy["daytime_start"])
+    policy["daytime_end"] = os.getenv("VORTEX_DAY_END", policy["daytime_end"])
+    evidence = []
+    for attempt in range(3):
+        try:
+            response = requests.get(policy["press_source_url"], timeout=15)
+            response.raise_for_status()
+            if response.url != policy["press_source_url"]:
+                raise ValueError("unexpected press source redirect")
+            evidence = parse_reports(response.text, bootstrap, fixtures, response.url)
+            break
+        except (requests.RequestException, ValueError):
+            if attempt < 2:
+                sleep(2 ** attempt)
+    snapshot["press_conferences"] = evidence
     snapshot_id = hashlib.sha256(json.dumps(snapshot, sort_keys=True).encode()).hexdigest()
     atomic_json(ROOT / "snapshot.json", snapshot)
     report["snapshot_id"] = snapshot_id
@@ -69,12 +89,11 @@ def locked_run():
     else:
         report["posts"]["price_change"] = {"status": "graphic_not_connected" if confirmed else "no_confirmed_change",
                                             "changes": confirmed, "source_statuses": statuses}
-    # Existing press collector requires a configured authoritative feed.
-    # Do not treat cached articles as a verified press schedule.
-    deadline = next_fpl_deadline(bootstrap, now=now)
+    windows, press_plan = event_windows(bootstrap, fixtures, now=now,
+        snapshot_id=snapshot_id, policy=policy, conferences=evidence)
     report["posts"]["press_conference"] = {
-        "status": "blocked", "reason": "Verified press readiness feed/renderer integration required",
-        "deadline": deadline.isoformat() if deadline else None}
+        "status": "schedule_preview_only", "windows": windows,
+        "reason": "Reported conference completion only; exact start and verified graphic facts not connected"}
     current, upcoming = task2.resolve_gameweeks(bootstrap["events"])
     gameweeks = {int(e["id"]) for e in (current, upcoming) if e}
     normalized, reason = (task2.normalize_solio(solio, observed_at=now.isoformat(),
@@ -83,13 +102,9 @@ def locked_run():
     report["posts"]["projected_goals"] = {
         "status": "blocked", "reason": "No verified market-odds adapter or approved projection renderer",
         "model_data_available": bool(normalized), "model_validation": reason}
-    # None of the existing renderers is yet connected for the three-family
-    # scheduler. Do not schedule incomplete posts, invent odds or mark sent.
-    report["schedule"] = plan([], now=now,
-        gap_minutes=int(os.getenv("VORTEX_MIN_GAP_MINUTES", "20")),
-        timezone_name=os.getenv("VORTEX_TIMEZONE", "America/New_York"),
-        opens=time.fromisoformat(os.getenv("VORTEX_DAY_START", "08:00")),
-        closes=time.fromisoformat(os.getenv("VORTEX_DAY_END", "21:00")))
+    # Price and odds adapters remain blocked as before. The press slots are
+    # proposals only, not live reservations or proof of readiness.
+    report["schedule"] = press_plan
     atomic_json(ROOT / "schedule.json", report)
     return report
 
