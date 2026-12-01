@@ -60,7 +60,7 @@ ELITE_TRUSTED = {
 TRUSTED_MEDIA = {
     "guardian_sport", "lequipe", "marca", "diarioas", "as", "kicker",
     "alex_crook", "alexcrabb31", "telegraph", "telegraphfootball",
-    "fotmob", "transfermarkt",
+    "transfermarkt",
     "espn", "espnsoccer", "espnfc",
     "rootwire", "rootwiresoccer",
 }
@@ -105,7 +105,6 @@ TRUSTED_MEDIA_DOMAINS = {
     "skysports.com":       "skysports",
     "theathletic.com":     "theathleticfc",
     "nytimes.com":         "theathleticfc",   # The Athletic lives under NYT
-    "fotmob.com":          "fotmob",
     "theguardian.com":     "guardian_sport",
     "telegraph.co.uk":     "telegraph",
     "transfermarkt.com":   "transfermarkt",

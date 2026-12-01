@@ -231,12 +231,12 @@ def test_legacy_news_collector_does_not_query_fotmob(monkeypatch):
     def forbidden(*args, **kwargs):
         raise AssertionError("external news request attempted")
 
-    monkeypatch.setattr(ingestion, "_fetch_fotmob_transfers", forbidden)
+    assert not hasattr(ingestion, "_fetch_fotmob_transfers")
     monkeypatch.setattr(ingestion.requests, "get", forbidden)
     runtime = SimpleNamespace(feeds=FeedRegistry.load("config/feeds.json"))
     rows, health = ingestion.fetch_configured_news(runtime)
     assert rows == []
-    assert health["fotmob_items"] == 0
+    assert health["feeds_total"] == 0
 
 
 def test_official_analysis_helpers():

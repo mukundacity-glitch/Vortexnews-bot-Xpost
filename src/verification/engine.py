@@ -27,15 +27,8 @@ from .models import (
     VerificationDecision,
 )
 from .reliability import SourceReliabilityModel
-from .fotmob_news_gate import (
-    FOTMOB_NEWS_AUTHORITY_KIND,
-    FOTMOB_NEWS_MAX_AGE_HOURS,
-    select_trusted_fotmob_claim,
-)
 from .reported_transfer_gate import (
     AUTHORITY_KIND as REPORTED_TRANSFER_AUTHORITY,
-    FOTMOB_AUTHORITY_KIND,
-    FOTMOB_SOURCE_ID,
     REPORTED_STATUSES,
     SINGLE_SOURCE_STATUSES,
     TWO_SOURCE_STATUSES,
@@ -46,7 +39,6 @@ from .repository import VerificationRepository
 from .source_registry import SourceRegistry
 
 
-FOTMOB_CONTRACT_AUTHORITY_KIND = "structured_fotmob_contract_extension"
 
 
 def _is_fpl_api_claim(claim: Any) -> bool:
@@ -88,24 +80,7 @@ class VerificationEngine:
             self.repository.record_claim(claim)
 
         event, event_claims, event_ambiguity = self._select_event(claims)
-        current_structured_fotmob = any(
-            claim.source_id == FOTMOB_SOURCE_ID
-            and (
-                claim.document.metadata.get("structured_fotmob_transfer") is True
-                or claim.document.metadata.get("structured_fotmob_contract_extension") is True
-            )
-            for claim in event_claims
-        )
-        if (
-            not event_ambiguity
-            and event in self.config.publishable_categories
-            # A current structured transfer row is a complete route-specific
-            # snapshot. Do not merge stale historical rumours/old parser claims
-            # for the same player but a different destination into its fact
-            # consensus. Publication history is still checked below, so real
-            # reposts remain blocked.
-            and not current_structured_fotmob
-        ):
+        if not event_ambiguity and event in self.config.publishable_categories:
             provisional_family, _ = self._story_ids(event, {}, event_claims)
             since = (
                 now - timedelta(days=self.config.threshold("active_story_window_days"))
@@ -256,20 +231,8 @@ class VerificationEngine:
 
         reported_transfer_status = (
             event == EventType.TRANSFER
-            and (
-                (
-                    confirmation_kind == REPORTED_TRANSFER_AUTHORITY
-                    and status in REPORTED_STATUSES
-                )
-                or (
-                    confirmation_kind == FOTMOB_AUTHORITY_KIND
-                    and status == EventStatus.COMPLETED
-                )
-                or (
-                    confirmation_kind == FOTMOB_NEWS_AUTHORITY_KIND
-                    and status in (REPORTED_STATUSES | {EventStatus.COMPLETED})
-                )
-            )
+            and confirmation_kind == REPORTED_TRANSFER_AUTHORITY
+            and status in REPORTED_STATUSES
         )
         status_is_publishable = (
             status in self.config.publishable_statuses or reported_transfer_status
@@ -291,9 +254,6 @@ class VerificationEngine:
             "configured_nonofficial": "configured multi-publisher confirmation",
             "configured_elite_medical": "elite source medical/deal-agreed transfer milestone",
             REPORTED_TRANSFER_AUTHORITY: "approved tier-one reported-transfer evidence",
-            FOTMOB_AUTHORITY_KIND: "structured FotMob completed-transfer listing",
-            FOTMOB_CONTRACT_AUTHORITY_KIND: "structured FotMob contract-extension listing",
-            FOTMOB_NEWS_AUTHORITY_KIND: "trusted FotMob Premier League report",
             "none": "media/journalist evidence remains pending",
         }[confirmation_kind]
         if authoritative and not confirmation_ready:
@@ -356,16 +316,10 @@ class VerificationEngine:
             value=1.0 if temporal_ok else 0.0,
         ))
 
-        if confirmation_kind in {FOTMOB_AUTHORITY_KIND, FOTMOB_CONTRACT_AUTHORITY_KIND}:
-            # Historical free-text outcome learning must not disable the
-            # separately approved structured table lanes. Use the configured
-            # structural prior for these exact source/modes only.
-            source_reliability = self.sources.require(FOTMOB_SOURCE_ID).prior_mean
-        else:
-            authority_reliabilities = [
-                self.reliability.evaluate(c.source_id).score for c in authoritative
-            ]
-            source_reliability = min(authority_reliabilities, default=0.0)
+        authority_reliabilities = [
+            self.reliability.evaluate(c.source_id).score for c in authoritative
+        ]
+        source_reliability = min(authority_reliabilities, default=0.0)
         gates.append(GateResult(
             "source_reliability",
             GateState.PASS if source_reliability >= self.config.threshold("source_reliability_min") else GateState.WAIT,
@@ -526,60 +480,6 @@ class VerificationEngine:
         if event == EventType.PRESS_CONFERENCE:
             return [], "none"
 
-        # Additive FotMob-only lane. All normal source rules above/below remain
-        # unchanged; this branch can only authorize a fresh, verified FotMob
-        # Premier League TRANSFER/INJURY/SUSPENSION claim.
-        trusted_fotmob = select_trusted_fotmob_claim(claims, event)
-        if trusted_fotmob is not None:
-            return [trusted_fotmob], FOTMOB_NEWS_AUTHORITY_KIND
-
-        if (
-            event == EventType.CONTRACT
-            and self.config.policy("allow_structured_fotmob_contract_extensions")
-        ):
-            structured_contracts = []
-            for claim in claims:
-                if not (
-                    claim.source_id == FOTMOB_SOURCE_ID
-                    and claim.document.source.verified
-                    and claim.article_category == event
-                    and claim.league_relevant
-                    and claim.status == EventStatus.COMPLETED
-                    and claim.document.metadata.get("structured_fotmob_contract_extension") is True
-                    and claim.facts.get("structured_source") == "fotmob_transfer_table"
-                    and claim.facts.get("contract_status") == "extended"
-                    and claim.facts.get("contract_length")
-                    and str(claim.facts.get("provider_player_id") or "").isdigit()
-                    and str(claim.facts.get("provider_to_club_id") or "").isdigit()
-                ):
-                    continue
-                club = self.entities.get(str(claim.facts.get("club_id") or ""))
-                if not club or not club.active_premier_league:
-                    continue
-                structured_contracts.append(claim)
-            if structured_contracts:
-                return [structured_contracts[0]], FOTMOB_CONTRACT_AUTHORITY_KIND
-
-        if (
-            event == EventType.TRANSFER
-            and self.config.policy("allow_structured_fotmob_completed_transfers")
-        ):
-            # This authority applies only to the structured PL transfer table,
-            # never to arbitrary FotMob prose. Its row identity/status/scope is
-            # rechecked again by reported_transfer_gate before rendering.
-            structured_fotmob = [
-                claim for claim in claims
-                if claim.source_id == FOTMOB_SOURCE_ID
-                and claim.document.source.verified
-                and claim.article_category == event
-                and claim.league_relevant
-                and claim.status == EventStatus.COMPLETED
-                and claim.document.metadata.get("structured_fotmob_transfer") is True
-                and claim.facts.get("structured_source") == "fotmob_transfer_table"
-            ]
-            if structured_fotmob:
-                return [structured_fotmob[0]], FOTMOB_AUTHORITY_KIND
-
         threshold = self.config.threshold("source_reliability_min")
         eligible = []
         for claim in claims:
@@ -716,23 +616,11 @@ class VerificationEngine:
     ) -> tuple[bool, str, float]:
         if not authoritative:
             return False, "awaiting authoritative timestamp", 0.0
-        max_age = (
-            self.config.threshold("max_fotmob_transfer_age_hours")
-            if confirmation_kind in {FOTMOB_AUTHORITY_KIND, FOTMOB_CONTRACT_AUTHORITY_KIND}
-            else FOTMOB_NEWS_MAX_AGE_HOURS
-            if confirmation_kind == FOTMOB_NEWS_AUTHORITY_KIND
-            else self.config.threshold("max_confirmation_age_hours")
-        )
+        max_age = self.config.threshold("max_confirmation_age_hours")
         future_skew = timedelta(
             minutes=self.config.threshold("max_future_clock_skew_minutes")
         )
-        age_label = (
-            "FotMob listing"
-            if confirmation_kind in {FOTMOB_AUTHORITY_KIND, FOTMOB_CONTRACT_AUTHORITY_KIND}
-            else "FotMob report"
-            if confirmation_kind == FOTMOB_NEWS_AUTHORITY_KIND
-            else "official confirmation"
-        )
+        age_label = "official confirmation"
         ages = []
         for claim in authoritative:
             parsed = parse_timestamp(claim.document.published_at)

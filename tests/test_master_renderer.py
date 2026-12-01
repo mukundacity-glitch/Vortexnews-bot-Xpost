@@ -142,8 +142,7 @@ def test_long_values_fit_without_crashing(tmp_path, sources, no_network_assets):
     path = tmp_path / "long.png"
     MasterGraphicRenderer(sources).render(
         decision(EventType.TRANSFER, facts, status=EventStatus.COMPLETED,
-                 source_ids=["media.fotmob"],
-                 authority_kind="structured_fotmob_reported_transfer"),
+                 source_ids=["club.chelsea"]),
         path,
     )
     assert path.exists()

@@ -7,8 +7,6 @@ This lane is intentionally separate from official transfer confirmation:
 * INTEREST / RUMOUR never publish.
 * OFFICIAL / COMPLETED normally require a first-party club, league, or
   governing-body source.
-* The structured FotMob Premier League transfer table may publish COMPLETED as
-  a clearly labelled third-party listing, never as official confirmation.
 
 The distinction is carried on ``VerificationDecision.authority_kind`` so no
 reported item can accidentally receive CONFIRMED wording or card treatment.
@@ -20,19 +18,12 @@ from dataclasses import dataclass
 from typing import Any, Mapping, Optional
 from urllib.parse import urlparse
 
-from .entities import normalize_entity_name
 from .models import DecisionType, EventStatus, EventType, VerificationDecision
-from .fotmob_news_gate import FOTMOB_NEWS_AUTHORITY_KIND, FOTMOB_SOURCE_ID
 from .source_registry import SourceRegistry
 
 
 AUTHORITY_KIND = "tier_one_reported_transfer"
-FOTMOB_AUTHORITY_KIND = "structured_fotmob_reported_transfer"
-REPORTED_AUTHORITY_KINDS = frozenset({
-    AUTHORITY_KIND,
-    FOTMOB_AUTHORITY_KIND,
-    FOTMOB_NEWS_AUTHORITY_KIND,
-})
+REPORTED_AUTHORITY_KINDS = frozenset({AUTHORITY_KIND})
 
 # User-approved, deliberately narrow list.  David Ornstein and The Athletic
 # share one independence group so the same newsroom cannot count twice.
@@ -55,9 +46,6 @@ TWO_SOURCE_STATUSES = frozenset({
     EventStatus.HERE_WE_GO,
 })
 REPORTED_STATUSES = SINGLE_SOURCE_STATUSES | TWO_SOURCE_STATUSES
-FOTMOB_NEWS_TRANSFER_STATUSES = REPORTED_STATUSES | frozenset({
-    EventStatus.COMPLETED,
-})
 
 
 @dataclass(frozen=True)
@@ -127,51 +115,22 @@ def validate_reported_transfer(
         return ReportedTransferValidation(False, "source_profile_missing")
 
     facts: Mapping[str, Any] = decision.verified_facts
-    if decision.authority_kind == FOTMOB_AUTHORITY_KIND:
-        if decision.status != EventStatus.COMPLETED:
-            return ReportedTransferValidation(
-                False, f"fotmob_status_not_completed:{decision.status.value}"
-            )
-        if authority_ids != [FOTMOB_SOURCE_ID]:
-            return ReportedTransferValidation(False, "fotmob_authority_source_mismatch")
-        if facts.get("structured_source") != "fotmob_transfer_table":
-            return ReportedTransferValidation(False, "fotmob_structured_marker_missing")
-        provider_player_id = str(facts.get("provider_player_id") or "")
-        if not provider_player_id.isdigit():
-            return ReportedTransferValidation(False, "fotmob_player_id_missing")
-        provider_player_name = str(facts.get("provider_player_name") or "").strip()
-        if not provider_player_name:
-            return ReportedTransferValidation(False, "fotmob_player_name_missing")
-        if facts.get("subject_id") != f"player:fotmob:{provider_player_id}":
-            return ReportedTransferValidation(False, "fotmob_player_identity_mismatch")
-        if normalize_entity_name(facts.get("subject_name")) != normalize_entity_name(
-            provider_player_name
-        ):
-            return ReportedTransferValidation(False, "fotmob_player_name_mismatch")
-    elif decision.authority_kind == FOTMOB_NEWS_AUTHORITY_KIND:
-        if authority_ids != [FOTMOB_SOURCE_ID]:
-            return ReportedTransferValidation(False, "fotmob_news_authority_source_mismatch")
-        if decision.status not in FOTMOB_NEWS_TRANSFER_STATUSES:
-            return ReportedTransferValidation(
-                False, f"fotmob_news_status_not_reportable:{decision.status.value}"
-            )
-    else:
-        if decision.status not in REPORTED_STATUSES:
-            return ReportedTransferValidation(
-                False, f"status_not_reportable:{decision.status.value}"
-            )
-        if any(source_id not in APPROVED_SOURCE_GROUPS for source_id in authority_ids):
-            return ReportedTransferValidation(False, "source_not_on_tier_one_allowlist")
-        groups = {
-            source_independence_group(source_id)
-            for source_id in authority_ids
-            if source_independence_group(source_id)
-        }
-        needed = required_independent_publishers(decision.status)
-        if len(groups) < needed:
-            return ReportedTransferValidation(
-                False, f"insufficient_independent_sources:{len(groups)}/{needed}"
-            )
+    if decision.status not in REPORTED_STATUSES:
+        return ReportedTransferValidation(
+            False, f"status_not_reportable:{decision.status.value}"
+        )
+    if any(source_id not in APPROVED_SOURCE_GROUPS for source_id in authority_ids):
+        return ReportedTransferValidation(False, "source_not_on_tier_one_allowlist")
+    groups = {
+        source_independence_group(source_id)
+        for source_id in authority_ids
+        if source_independence_group(source_id)
+    }
+    needed = required_independent_publishers(decision.status)
+    if len(groups) < needed:
+        return ReportedTransferValidation(
+            False, f"insufficient_independent_sources:{len(groups)}/{needed}"
+        )
     player = facts.get("subject_name")
     origin = facts.get("club_from_name")
     destination = facts.get("club_to_name")
@@ -189,9 +148,6 @@ def validate_reported_transfer(
 
 def reported_status_label(status: EventStatus, facts: Mapping[str, Any]) -> str:
     """Return a factual card/caption label without promoting the milestone."""
-    if facts.get("structured_source") == "fotmob_transfer_table":
-        kind = str(facts.get("transfer_kind") or "").strip().upper()
-        return f"{kind} LISTED COMPLETED" if kind else "LISTED COMPLETED"
     detail = str(facts.get("reported_status_detail") or "").strip()
     if detail:
         return detail.upper()
