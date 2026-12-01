@@ -39,6 +39,13 @@ jobs:
           python-version: "3.11"
       - name: Install dependencies
         run: pip install -r requirements.txt
+      - name: Validate configured odds key for source migration (read-only)
+        if: github.head_ref == 'fix/official-fpl-data-sources' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
+        run: |
+          python -c "from src.market_odds import fetch_market_odds; print('Market events:', len(fetch_market_odds()))"
+
       - name: Run full regression suite
         run: python -m pytest -q
 
