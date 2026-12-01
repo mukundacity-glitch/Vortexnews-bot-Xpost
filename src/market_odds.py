@@ -162,11 +162,12 @@ def match_market_fixtures(snapshot, events, *, now=None):
         e = matches[0]
         books = []
         for book in e.get("bookmakers", []):
-            stamp = book.get("last_update")
-            if stamp and timedelta(0) <= now - _utc(stamp) <= timedelta(hours=4):
-                markets = [m for m in book.get("markets", [])
-                           if m.get("last_update") and timedelta(0) <=
-                           now - _utc(m["last_update"]) <= timedelta(hours=4)]
+            # Market-level last_update is authoritative; bookmaker-level
+            # timestamps are deprecated and may be absent.
+            markets = [m for m in book.get("markets", [])
+                       if m.get("last_update") and timedelta(0) <=
+                       now - _utc(m["last_update"]) <= timedelta(hours=4)]
+            if markets:
                 books.append({**book, "markets": markets})
         h2h = _aggregate_h2h(books, e["home_team"], e["away_team"])
         line, over = _aggregate_total(books)
@@ -184,8 +185,8 @@ def fetch_solio_reference(gameweek, *, now=None):
     response = requests.get(SOLIO_URL, timeout=(8, 25))
     response.raise_for_status()
     body = response.text
-    gw = re.search(r"^# FPL Gameweek (\\d+) ", body, re.M)
-    stamp = re.search(r"^- Generated: (\\S+)", body, re.M)
+    gw = re.search(r"^# FPL Gameweek (\d+) ", body, re.M)
+    stamp = re.search(r"^- Generated: (\S+)", body, re.M)
     if not gw or int(gw.group(1)) != gameweek or not stamp:
         raise ValueError("Solio gameweek or timestamp missing/mismatched")
     generated = _utc(stamp.group(1))
