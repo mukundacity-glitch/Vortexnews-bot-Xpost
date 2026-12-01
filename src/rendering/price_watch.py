@@ -1,12 +1,14 @@
-"""Price-watch-only graphic and official FPL transfer-pressure estimate."""
+"""Price-watch-only graphic from the official FPL predictor."""
 from __future__ import annotations
 
+import io
 import json
 import math
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import requests
 from PIL import Image, ImageDraw
 
 from src.fpl_feed import MATCH_HISTORY_PATH
@@ -30,16 +32,13 @@ def season_key(bootstrap):
 
 
 def price_report(bootstrap, state, observed_at, history_path=MATCH_HISTORY_PATH):
-    """Rank transfer pressure, not secret FPL thresholds or calibrated odds."""
+    """Read official next-update price predictions, never invent target percentages."""
     season = season_key(bootstrap)
     archive = json.loads(Path(history_path).read_text(encoding="utf-8"))
     if archive.get("schema_version") != 1 or not isinstance(archive.get("official_fpl_seasons"), dict):
         raise ValueError("Independent FPL archive unavailable")
     if archive["official_fpl_seasons"] and season not in archive["official_fpl_seasons"]:
         raise ValueError("Official fixture archive must be refreshed for this season")
-    total = bootstrap.get("total_players")
-    if type(total) is not int or total <= 0:
-        raise ValueError("Official manager count unavailable")
     teams = {t["id"]: t for t in bootstrap["teams"]}
     players = bootstrap["elements"]
     if len({p["id"] for p in players}) != len(players):
@@ -68,24 +67,40 @@ def price_report(bootstrap, state, observed_at, history_path=MATCH_HISTORY_PATH)
             delta = cost-old["now_cost"]
             if delta:
                 confirmed.append({**row, "change_m": delta/10})
-        bought, sold = p.get("transfers_in_event"), p.get("transfers_out_event")
-        if any(type(v) is not int or v < 0 for v in (bought, sold)):
+        if p.get("price_change_calibrating") is not False or p.get("has_temporary_code"):
             continue
+        lock = p.get("price_change_locked_until")
+        if lock:
+            try:
+                locked_until = datetime.fromisoformat(lock.replace("Z", "+00:00"))
+                if locked_until.tzinfo is None or locked_until > now:
+                    continue
+            except (TypeError, ValueError):
+                continue
+        projections = p.get("price_change_projections")
+        if not isinstance(projections, list):
+            continue
+        next_update = [v for v in projections if isinstance(v, dict) and v.get("offset") == 0]
+        if len(next_update) != 1:
+            continue
+        v = next_update[0]
         try:
-            owned = float(p["selected_by_percent"])
-        except (KeyError, TypeError, ValueError):
+            target = float(v["projected_percent"])
+            progress = float(p["price_change_percent"])
+            likelihood = v["likelihood"]
+        except (KeyError, ValueError, TypeError):
             continue
-        if not math.isfinite(owned) or not 0 < owned <= 100:
+        if (not math.isfinite(target) or not math.isfinite(progress)
+                or type(likelihood) is not int or not -5 <= likelihood <= 5
+                or target == 0 or target*likelihood <= 0):
             continue
-        net = bought-sold
-        if abs(net) < 100:
-            continue
-        owners = max(1000, total*owned/100)
-        rows.append({**row, "net": net, "pressure": round(net/owners*1000, 1)})
-    rises = sorted((r for r in rows if r["net"] > 0), key=lambda r: (-r["pressure"], -r["net"], r["id"]))[:10]
-    drops = sorted((r for r in rows if r["net"] < 0), key=lambda r: (r["pressure"], r["net"], r["id"]))[:10]
+        label = {5: "Very Likely", 4: "Likely", 3: "Possible", 2: "Possible", 1: "Low"}[abs(likelihood)]
+        rows.append({**row, "target": target, "progress": progress,
+                     "likelihood": likelihood, "label": label})
+    rises = sorted((r for r in rows if r["target"] > 0), key=lambda r: (-r["target"], r["id"]))
+    drops = sorted((r for r in rows if r["target"] < 0), key=lambda r: (r["target"], r["id"]))
     if not rises and not drops:
-        raise ValueError("No qualifying official transfer-pressure rows")
+        raise ValueError("No calibrated official FPL next-update projections available")
     return {"season": season, "observed_at": observed_at, "rises": rises, "drops": drops,
             "confirmed": confirmed, "confirmed_comparable": comparable}
 
@@ -94,25 +109,70 @@ def caption(report):
     def names(rows):
         return ", ".join(r["name"] for r in rows[:3]) or "None"
     rises, drops = names(report["rises"]), names(report["drops"])
-    text = f"FPL PRICE WATCH | Transfer pressure\nRise watch: {rises}\nDrop watch: {drops}\nOfficial FPL data. Signals, not guaranteed price changes. #FPL #FPLVortex"
+    text = f"FPL PRICE WATCH | Official predictions\nRise watch: {rises}\nDrop watch: {drops}\nOfficial FPL predictor. Targets are not guaranteed price changes. #FPL #FPLVortex"
     if len(text) > 280:
-        text = "FPL PRICE WATCH | Official FPL transfer pressure. Rise/drop watch is an estimate, not a guaranteed price change. #FPL #FPLVortex"
+        text = "FPL PRICE WATCH | Official FPL price-change predictor. Targets are a guide, not guaranteed changes. #FPL #FPLVortex"
     return text
 
 
+def _official_asset(kind, code):
+    """Use the current official FPL CDN, with only same-ID official fallbacks."""
+    cache = assets._safe_name("price_" + kind, code)
+    if cache.exists():
+        try:
+            with Image.open(cache) as im:
+                return im.convert("RGBA")
+        except OSError:
+            cache.unlink(missing_ok=True)
+    base = "https://resources.premierleague.com/"
+    if kind == "player":
+        urls = [f"{base}premierleague25/photos/players/110x140/{code}.png",
+                f"{base}premierleague/photos/players/110x140/p{code}.png"]
+    else:
+        urls = [f"{base}premierleague/badges/100/t{code}.png",
+                f"{base}premierleague/badges/70/t{code}.png",
+                f"{base}premierleague25/badges/{code}.svg"]
+    for url in urls:
+        try:
+            response = requests.get(url, timeout=(4, 8), headers={"User-Agent": "FPLVortexRenderer/1.0"})
+            response.raise_for_status()
+            raw = response.content
+            if len(raw) > 2000000:
+                continue
+            if url.endswith(".svg"):
+                import cairosvg
+                raw = cairosvg.svg2png(bytestring=raw, output_width=100, output_height=100)
+            with Image.open(io.BytesIO(raw)) as src:
+                image = src.convert("RGBA")
+            if min(image.size) < 10:
+                continue
+            image.save(cache, format="PNG")
+            return image
+        except (requests.RequestException, OSError, ValueError, ImportError):
+            continue
+    return None
+
+
 def official_media(row):
-    code, club = row["code"], row["club_code"]
-    portrait = assets._download_image(
-        f"https://resources.premierleague.com/premierleague/photos/players/250x250/p{code}.png",
-        assets._safe_name("fpl_player", code))
-    badge = assets._download_image(
-        f"https://resources.premierleague.com/premierleague/badges/100/t{club}.png",
-        assets._safe_name("fpl_badge", club))
-    return portrait, badge
+    return _official_asset("player", row["code"]), _official_asset("club", row["club_code"])
 
 
 def render_price_watch(report, destination, *, media=official_media, test_label=False):
     """Render the supplied two-column reference; no external graphic generator."""
+    # Render only rows with the correct player and club assets. Missing media
+    # never substitutes another identity. Refill the top ten from the ranked list.
+    selected = {}
+    for side in ("rises", "drops"):
+        ready = []
+        for row in report[side]:
+            portrait, badge = media(row)
+            if portrait is not None and badge is not None:
+                ready.append((row, portrait, badge))
+                if len(ready) == 10:
+                    break
+        if report[side] and not ready:
+            raise ValueError(f"Official player portrait or club badge missing for every {side} candidate")
+        selected[side] = ready
     im = Image.new("RGB", SIZE, "#FFF0D8")
     d = ImageDraw.Draw(im)
     with Image.open(LOGO) as logo:
@@ -120,39 +180,42 @@ def render_price_watch(report, destination, *, media=official_media, test_label=
     d.text((205, 24), "PRICE CHANGE PREDICTIONS", font=font(50), fill=INK)
     stamp = datetime.fromisoformat(report["observed_at"].replace("Z", "+00:00")).astimezone(ZoneInfo("Europe/London"))
     d.text((208, 82), stamp.strftime("%A, %d %B %Y • %H:%M UK"), font=font(25), fill=INK)
-    d.text((208, 115), "FPL transfer-pressure watch • not a calibrated probability", font=font(22, "regular"), fill=INK)
+    d.text((208, 115), "Official FPL next-update predictions • target progress, not probability", font=font(22, "regular"), fill=INK)
     if test_label:
         d.text((1880, 90), "TEST DATA", font=font(24), fill=RED, anchor="ra")
-    for x, title, color, rows in ((24, "▲ PRICE RISES", GREEN, report["rises"]),
-                                   (972, "▼ PRICE DROPS", RED, report["drops"])):
+    for x, title, color, rows in ((24, "▲ PRICE RISES", GREEN, selected["rises"]),
+                                   (972, "▼ PRICE DROPS", RED, selected["drops"])):
         d.rounded_rectangle((x, 157, x+924, 1018), radius=16, fill="white", outline="#C7BBA9", width=2)
         d.rounded_rectangle((x, 157, x+924, 214), radius=14, fill=color)
         d.text((x+20, 165), title, font=font(36), fill="white")
         d.text((x+102, 222), "PLAYER / CLUB", font=font(20), fill=INK)
-        d.text((x+900, 222), "NET / 1K OWNERS", font=font(20), fill=INK, anchor="ra")
-        for i, row in enumerate(rows):
+        d.text((x+655, 222), "LIKELIHOOD", font=font(20), fill=INK, anchor="ma")
+        d.text((x+900, 222), "PREDICTION", font=font(20), fill=INK, anchor="ra")
+        for i, (row, portrait, badge) in enumerate(rows):
             y = 255+75*i
-            portrait, badge = media(row)
-            if portrait is None or badge is None:
-                raise ValueError(f"Official player portrait or club badge missing: {row['id']}")
             d.rounded_rectangle((x+10, y, x+914, y+69), radius=10, fill="#FFFFFF", outline="#D8D0C3", width=2)
             d.rectangle((x+10, y+1, x+17, y+68), fill=color)
             paste_contain(im, portrait, (x+24, y+4, x+98, y+66))
             name = row["name"]
             size = 31
-            while size > 18 and d.textlength(name, font=font(size)) > 505:
+            while size > 18 and d.textlength(name, font=font(size)) > 420:
                 size -= 1
             d.text((x+106, y+3), name, font=font(size), fill=INK)
             paste_contain(im, badge, (x+106, y+39, x+132, y+64))
             d.text((x+139, y+41), f"{row['club']}  •  £{row['cost']/10:.1f}m", font=font(21), fill=INK)
-            d.text((x+900, y+4), f"{row['pressure']:+,.1f}", font=font(34), fill=color, anchor="ra")
-            d.text((x+900, y+43), f"GW net {row['net']:+,}", font=font(19, "regular"), fill=INK, anchor="ra")
+            d.rounded_rectangle((x+555, y+17, x+755, y+52), radius=17,
+                                fill="#D8F2E5" if color == GREEN else "#F9DFE5")
+            d.text((x+655, y+34), row["label"], font=font(21), fill=color, anchor="mm")
+            d.text((x+900, y+4), "TARGET %", font=font(17), fill=INK, anchor="ra")
+            d.text((x+900, y+27), f"{abs(row['target']):.1f}%", font=font(33), fill=color, anchor="ra")
         if not rows:
             d.text((x+25, 280), "No qualifying players", font=font(30), fill=INK)
-    d.text((30, 1033), "FPL VORTEX  •  Official FPL API  •  Transfer pressure is a guide, not a guarantee  •  #FPL #FPLVortex", font=font(21), fill=INK)
+    d.text((30, 1033), "FPL VORTEX  •  Official FPL API  •  Prediction is a guide, not a guarantee • Price-change check: 00:00 UK  •  #FPL #FPLVortex", font=font(21), fill=INK)
     destination = Path(destination)
     destination.parent.mkdir(parents=True, exist_ok=True)
     temp = destination.with_suffix(".tmp")
     im.save(temp, format="PNG")
     temp.replace(destination)
+    report["rises"] = [row for row, _, _ in selected["rises"]]
+    report["drops"] = [row for row, _, _ in selected["drops"]]
     return destination
