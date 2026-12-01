@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, time, timezone
 from zoneinfo import ZoneInfo
 
-PRIORITY = {"press_conference": 0, "projected_goals": 1, "price_change": 2}
+PRIORITY = {"press_conference": 0, "projected_goals": 1, "players_to_consider": 2, "price_change": 3}
 UTC = timezone.utc
 
 
@@ -41,7 +41,7 @@ def plan(candidates, *, now, published=(), blocked_keys=(), gap_minutes=20,
     published is an iterable of (unique window key, actual UTC delivery time).
     blocked_keys includes unresolved/uncertain reservations.
     """
-    if gap_minutes < 1 or opens >= closes:
+    if gap_minutes < 20 or opens >= closes:
         raise ValueError("invalid scheduling policy")
     candidates = tuple(candidates)
     if len({c.snapshot_id for c in candidates}) > 1:
