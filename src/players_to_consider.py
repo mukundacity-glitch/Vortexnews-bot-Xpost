@@ -24,10 +24,11 @@ def transfer_observation(prior,bootstrap,now,zone):
     """Previous local-day observation is the baseline; no fabricated daily counts."""
     day=now.astimezone(ZoneInfo(zone)).date().isoformat()
     event=next((e["id"] for e in bootstrap["events"] if e.get("is_current")),None)
+    season=min(e["deadline_time"] for e in bootstrap["events"])
     totals={str(p["id"]):[int(p["transfers_in_event"]),int(p["transfers_out_event"])]
             for p in bootstrap["elements"]}
     previous=prior.get("players_transfers",{})
-    valid=previous.get("event")==event and previous.get("day") is not None
+    valid=previous.get("event")==event and previous.get("season")==season and previous.get("day") in (day,(now.astimezone(ZoneInfo(zone)).date()-timedelta(days=1)).isoformat())
     baseline=(previous.get("baseline") if previous.get("day")==day else previous.get("latest")) if valid else None
     if not isinstance(baseline,dict):
         baseline=None
@@ -38,7 +39,7 @@ def transfer_observation(prior,bootstrap,now,zone):
             counts[pid]=[a-b for a,b in zip(values,old)]
         elif baseline is None:
             counts[pid]=values
-    return {"day":day,"event":event,"baseline":baseline,"latest":totals},counts,(
+    return {"day":day,"event":event,"season":season,"baseline":baseline,"latest":totals},counts,(
         "Since previous-day observation" if baseline is not None else "GW totals — no daily baseline")
 
 
