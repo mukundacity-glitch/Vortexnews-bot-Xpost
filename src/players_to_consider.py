@@ -213,7 +213,7 @@ def select(snapshot, history, projections, verified_markets, now, archive_path=M
                 if chosen[i] is None:
                     return
                 used.add(chosen[i]["id"])
-        quality = sum(row["rank"] for row in chosen)
+        quality = math.fsum(row["rank"] for row in chosen)
         if best is None or quality > best[0]:
             best = quality, chosen
 
@@ -234,7 +234,10 @@ def select(snapshot, history, projections, verified_markets, now, archive_path=M
     place(0, {})
     if best is None:
         raise ValueError("No five distinct verified picks meet category, minutes and transfer/EO requirements")
-    return gw, [{**row, "category": title} for title, row in zip(CATEGORIES, best[1], strict=True)]
+    chosen = best[1]
+    for start in (0, 2):
+        chosen[start:start+2] = sorted(chosen[start:start+2], key=lambda row: (-row["rank"], row["id"]))
+    return gw, [{**row, "category": title} for title, row in zip(CATEGORIES, chosen, strict=True)]
 
 
 def fetch_history(player_id):
