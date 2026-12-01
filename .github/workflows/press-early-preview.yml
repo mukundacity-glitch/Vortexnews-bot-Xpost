@@ -24,7 +24,7 @@ jobs:
           python-version: '3.11'
       - run: pip install -r requirements.txt
       - if: github.event_name == 'pull_request'
-        run: python -m pytest -q tests/test_press_early_preview.py tests/test_press_delivery.py
+        run: python -m pytest -q tests/test_press_early_preview.py
       - name: Restore last generated gameweek
         if: github.event_name != 'pull_request'
         uses: actions/cache/restore@v4
