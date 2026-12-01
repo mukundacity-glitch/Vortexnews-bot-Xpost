@@ -15,6 +15,8 @@ FPL_PLAYER_URL = "https://fantasy.premierleague.com/api/element-summary/{}/"
 CATEGORIES = ("Premium attacker", "Premium attacker", "Budget attacker", "Budget attacker", "Defensive pick")
 PRIORITY_OPPONENTS = {"HUL", "COV", "IPS"}
 PREMIUM_PRICE = 80
+MODEL_VERSION = "fpl-minutes-market-and-results-v1"
+FREE_MINUTES = (10, 30, 50)
 
 
 def number(value):
@@ -27,6 +29,42 @@ def number(value):
 def upcoming(snapshot):
     return [e["id"] for e in sorted(snapshot["bootstrap"]["events"], key=lambda e: e["id"])
             if e["id"] >= snapshot["next_gameweek"]][:5]
+
+
+def eligible_post_slots(snapshot, now, seen):
+    """Return previously unposted slots when the caller runs a free-minute tick.
+
+    The target is rounded to the first free trigger at or after it. Late
+    runners may execute inside the same ten-minute interval. The end of that
+    interval leaves room before the availability workflow is triggered.
+    """
+    now = now.astimezone(timezone.utc)
+    if now.minute % 20 < 10:
+        return []
+    event = snapshot["next_gameweek"]
+    fixtures = snapshot["fixtures"]
+    next_kickoffs = [_utc(f["kickoff_time"]) for f in fixtures if f.get("event") == event
+                     and f.get("kickoff_time") and not f.get("finished")]
+    if not next_kickoffs:
+        return []
+    kickoff = min(next_kickoffs)
+    first = next(e for e in snapshot["bootstrap"]["events"] if e["id"] == 1)
+    season = _utc(first["deadline_time"]).date().isoformat()
+    targets = []
+    previous = next((e for e in snapshot["bootstrap"]["events"] if e["id"] == event-1), None)
+    previous_fixtures = [f for f in fixtures if f.get("event") == event-1 and f.get("kickoff_time")]
+    if (previous and previous.get("finished") is True and previous_fixtures
+            and all(f.get("finished") is True for f in previous_fixtures)
+            and now < kickoff):
+        targets.append("gw-finished")
+    lead = kickoff - timedelta(hours=24)
+    planned = next(lead.replace(second=0, microsecond=0) + timedelta(minutes=offset)
+                   for offset in range(22)
+                   if (lead.minute+offset) % 60 in FREE_MINUTES
+                   and lead.replace(second=0, microsecond=0)+timedelta(minutes=offset) >= lead)
+    if planned <= now < planned + timedelta(minutes=10):
+        targets.insert(0, "24h-before-kickoff")
+    return [f"{season}:gw{event}:{slot}" for slot in targets if f"{season}:gw{event}:{slot}" not in seen]
 
 
 def forecast_lookup(payload, now):
@@ -97,6 +135,97 @@ def fixture_forecast(player_id, strip, forecasts):
             points += projection[1]
         weekly.append(points)
     return weekly[0], sum(weekly)
+
+
+def build_forecasts(snapshot, history, market_rows, now, archive_path=MATCH_HISTORY_PATH):
+    """Estimate fixture xPts from official minutes/xG/xA and team scoring rates.
+
+    Use live market goal rates where supplied. For later gameweeks, blend
+    each club's scoring and conceding record at its fixture venue, shrunk
+    towards the league average. Verified totals come from official results
+    and the Step 2 fixture archive. xPts are model estimates, not FPL ep_next.
+    """
+    bootstrap = snapshot["bootstrap"]
+    archive = _archive_matches(bootstrap, archive_path)
+    teams = {team["id"]: team for team in bootstrap["teams"]}
+    fixtures = snapshot["fixtures"]
+    by_fixture = {fixture["id"]: fixture for fixture in fixtures}
+    events = upcoming(snapshot)
+    if not events:
+        raise ValueError("No official gameweeks for the xPts model")
+    current = events[0]
+    finalized = {f["id"]: f for f in fixtures if f.get("finished") and f.get("event")
+                 and f["event"] < current and f.get("kickoff_time")}
+    results = {}
+    for fid, f in finalized.items():
+        scores = f["team_h_score"], f["team_a_score"]
+        if any(type(score) is not int or score < 0 for score in scores):
+            raise ValueError("Invalid official completed fixture score")
+        saved = archive.get(str(fid))
+        if saved and (saved["home_code"], saved["away_code"], saved["home_goals"], saved["away_goals"]) != (
+                teams[f["team_h"]]["code"], teams[f["team_a"]]["code"], *scores):
+            raise ValueError(f"Step 2 fixture archive disagrees with FPL fixture {fid}")
+        results[fid] = scores
+    if not results:
+        raise ValueError("Official completed fixtures are required for future xPts")
+
+    home_avg, away_avg = (math.fsum(goals) / len(results) for goals in zip(*results.values()))
+    if min(home_avg, away_avg) <= 0:
+        raise ValueError("Insufficient scoring evidence for the five-gameweek model")
+    venues = {}
+    for fid, (home_goals, away_goals) in results.items():
+        fixture = finalized[fid]
+        venues.setdefault((fixture["team_h"], "H"), []).append((home_goals, away_goals))
+        venues.setdefault((fixture["team_a"], "A"), []).append((away_goals, home_goals))
+
+    def rates(team, opponent, venue):
+        other = "A" if venue == "H" else "H"
+        average = home_avg if venue == "H" else away_avg
+        concede_average = away_avg if venue == "H" else home_avg
+        club = venues.get((team, venue), [])
+        rival = venues.get((opponent, other), [])
+        # Three league-average games regularize small venue samples.
+        goals = (sum(x for x, _ in club) + sum(y for _, y in rival) + 3*average) / (len(club)+len(rival)+3)
+        conceded = (sum(y for _, y in club) + sum(x for x, _ in rival) + 3*concede_average) / (len(club)+len(rival)+3)
+        return goals, conceded
+
+    market = {(row["team"]["id"], row["fixture"]): (row["goals"], -math.log(row["cs"]))
+              for row in market_rows if row["opponent"] is not None and 0 < row["cs"] <= 1}
+    strips = {team: fixture_strip(team, events, fixtures, teams, archive) for team in teams}
+    projections = []
+    for player in bootstrap["elements"]:
+        pid, team, pos = player["id"], player["team"], player["element_type"]
+        if pos not in (2, 3, 4) or player.get("status") != "a":
+            continue
+        matches = sorted((row for row in history.get(pid, []) if row.get("fixture") in finalized),
+                         key=lambda row: _utc(finalized[row["fixture"]]["kickoff_time"]))[-5:]
+        if len(matches) < 3 or any(row.get("element") != pid or type(row.get("minutes")) is not int
+                                   or not 0 <= row["minutes"] <= 90 for row in matches):
+            continue
+        minutes = [row["minutes"] for row in matches]
+        fraction = math.fsum(minutes) / (90*len(minutes))
+        appearance = math.fsum(2 if minute >= 60 else bool(minute) for minute in minutes) / len(minutes)
+        goal_points, clean_points = {2: (6, 4), 3: (5, 1), 4: (4, 0)}[pos]
+        base = (goal_points*number(player["expected_goals_per_90"])
+                + 3*number(player["expected_assists_per_90"])) * fraction
+        for gw, games in strips[team]:
+            for fid, _, venue, _, _ in games:
+                if gw == current and (team, fid) not in market:
+                    continue
+                fixture = by_fixture[fid]
+                opponent = fixture["team_a"] if venue == "H" else fixture["team_h"]
+                goals, conceded = market.get((team, fid)) or rates(team, opponent, venue)
+                baseline = home_avg if venue == "H" else away_avg
+                clean = (sum(math.exp(-conceded*minute/90) for minute in minutes if minute >= 60)
+                         / len(minutes))
+                # Defender conceding deductions are assessed in pairs of goals.
+                risk = sum(
+                    (conceded*minute/90 - (1-math.exp(-2*conceded*minute/90))/2)/2
+                    for minute in minutes
+                ) / len(minutes) if pos == 2 else 0
+                points = max(0, appearance + base*goals/baseline + clean_points*clean - risk)
+                projections.append({"player_id": pid, "fixture_id": fid, "gw": gw, "xpts": round(points, 4)})
+    return {"model_version": MODEL_VERSION, "generated_at": now.isoformat(), "projections": projections}
 
 
 def recent_stats(history, fixtures, target_gw, finished_gameweeks):
@@ -270,17 +399,17 @@ def caption(gameweek, picks):
 
 def main():
     import argparse
-    from src.rendering.players_to_consider import render
+    from src.rendering.players_to_consider import player_asset, render
 
     parser = argparse.ArgumentParser(description="Render a read-only #69 Five FPL Picks draft")
-    parser.add_argument("--projections", type=Path, required=True, help="Trusted fixture-level xPts snapshot JSON")
+    parser.add_argument("--projections", type=Path, help="Optional trusted fixture-level xPts snapshot JSON")
+    parser.add_argument("--snapshot-output", type=Path, help="Write the validated fixture-level xPts snapshot")
     parser.add_argument("--eo", type=Path, help="Optional verified gameweek EO counts JSON")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     args.output.unlink(missing_ok=True)
-    projections = json.loads(args.projections.read_text(encoding="utf-8"))
-    now = datetime.now(timezone.utc)
-    lookup = forecast_lookup(projections, now)
+    projections = json.loads(args.projections.read_text(encoding="utf-8")) if args.projections else None
+    lookup = forecast_lookup(projections, datetime.now(timezone.utc)) if projections else None
     snapshot = fetch_analysis_snapshot()
     desired = snapshot["next_gameweek"]
     _archive_matches(snapshot["bootstrap"], MATCH_HISTORY_PATH)
@@ -291,9 +420,11 @@ def main():
     gw, market, stamp = market_rows(upcoming_snapshot, live_quotes, datetime.now(timezone.utc))
     if gw != desired:
         raise ValueError("Player forecast and verified market gameweeks disagree")
-    player_ids = {pid for (pid, _), (event, _) in lookup.items() if event == desired}
-    eligible = [p["id"] for p in snapshot["bootstrap"]["elements"] if p["id"] in player_ids
-                and p.get("status") == "a" and p.get("element_type") in (2, 3, 4)]
+    player_ids = {pid for (pid, _), (event, _) in lookup.items() if event == desired} if lookup else None
+    eligible = [p["id"] for p in snapshot["bootstrap"]["elements"]
+                if (player_ids is None or p["id"] in player_ids)
+                and p.get("status") == "a" and p.get("element_type") in (2, 3, 4)
+                and p.get("minutes", 0) >= 240 and p.get("chance_of_playing_next_round") in (None, 100)]
     with ThreadPoolExecutor(max_workers=8) as executor:
         jobs = {pid: executor.submit(fetch_history, pid) for pid in eligible}
         evidence = {}
@@ -305,10 +436,15 @@ def main():
     checked = datetime.now(timezone.utc)
     if checked - stamp > timedelta(minutes=30):
         raise ValueError("Market odds expired while checking player history")
+    if projections is None:
+        projections = build_forecasts(snapshot, evidence, market, checked)
     eo = verified_eo(json.loads(args.eo.read_text(encoding="utf-8")), gw, checked) if args.eo else {}
     _, picks = select(snapshot, evidence, projections, market, checked, eo=eo)
     text = caption(gw, picks)
-    render(picks, gw, args.output)
+    render(picks, gw, args.output, portrait_loader=lambda code: player_asset(code, official=True))
+    if args.snapshot_output:
+        args.snapshot_output.parent.mkdir(parents=True, exist_ok=True)
+        args.snapshot_output.write_text(json.dumps(projections, indent=2) + "\n", encoding="utf-8")
     print(f"Verified market odds as of {stamp.isoformat()} • EO {'verified' if eo else 'unavailable'}")
     print(text)
 

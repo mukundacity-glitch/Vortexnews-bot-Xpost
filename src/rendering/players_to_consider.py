@@ -1,12 +1,14 @@
 """#69 Five FPL Picks graphic using local official assets only."""
 from functools import lru_cache
 from pathlib import Path
+from io import BytesIO
 
 from PIL import Image, ImageDraw, ImageFont
+import requests
 
 from src.rendering.layout import paste_contain
 from src.rendering.projected_goals import (
-    ASSETS, BLACK, CYAN, GOLD, GREEN, GREY, NAVY, RED, WHITE, local_badge,
+    ASSETS, BLACK, GOLD, GREY, NAVY, WHITE, _cell, local_badge,
 )
 
 SIZE = (1920, 1080)
@@ -19,8 +21,8 @@ STATS = (
     (("CLEAN SHEETS", "clean_sheets", ",.0f"), ("LAST 3 GW MIN", "last_minutes", ",.0f")),
     (("GW TRANS IN", "transfers_in_event", ",.0f"), ("GW TRANS OUT", "transfers_out_event", ",.0f")),
 )
-FDR = {None: ("#EEF0F3", BLACK), 1: (GREEN, BLACK), 2: (GREEN, BLACK),
-       3: (CYAN, BLACK), 4: (GREY, BLACK), 5: (RED, WHITE)}
+FDR = {fdr: _cell(-fdr, -2, -3, -4) for fdr in range(1, 6)}
+FDR[None] = ("#EEF0F3", BLACK)
 
 
 @lru_cache(maxsize=48)
@@ -28,7 +30,7 @@ def font(size):
     return ImageFont.truetype("DejaVuSansCondensed-Bold.ttf", size)
 
 
-def player_asset(code, assets=ASSETS):
+def player_asset(code, assets=ASSETS, *, official=False):
     if type(code) is not int or code <= 0:
         raise ValueError("Invalid official FPL photo identity")
     for stem in (f"p{code}", str(code)):
@@ -37,6 +39,24 @@ def player_asset(code, assets=ASSETS):
             if path.is_file():
                 with Image.open(path) as portrait:
                     return portrait.convert("RGBA")
+    if official:
+        base = "https://resources.premierleague.com/"
+        for path in (f"premierleague25/photos/players/250x250/{code}.png",
+                     f"premierleague25/photos/players/110x140/{code}.png",
+                     f"premierleague/photos/players/250x250/p{code}.png"):
+            try:
+                response = requests.get(base + path, timeout=(5, 12))
+                response.raise_for_status()
+                if not 0 < len(response.content) <= 2_000_000:
+                    continue
+                with Image.open(BytesIO(response.content)) as portrait:
+                    if portrait.format == "PNG" and min(portrait.size) >= 70 and max(portrait.size) <= 300:
+                        rgba = portrait.convert("RGBA")
+                        if rgba.getbbox():
+                            return rgba
+            except (OSError, requests.RequestException):
+                continue
+        raise ValueError(f"Official PNG portrait unavailable for FPL code {code}")
     raise ValueError(f"Official photo missing from local assets for FPL code {code}")
 
 
@@ -97,8 +117,9 @@ def _card(image, draw, pick, photo, badge, x, y, width):
             draw.text((left+5, center), label, fill=BLACK, anchor="lm",
                       font=_fitted(draw, label, 21, width_for_label, 16))
             draw.text((left+half-6, center), value, font=font(25), fill=BLACK, anchor="rm")
-    eo = f"{pick['eo']:.1f}%" if pick["eo"] is not None else "Unavailable"
-    extra = f"EO {eo}  •  GW NET {pick['net']:+,}"
+    extra = f"GW NET {pick['net']:+,}"
+    if pick["eo"] is not None:
+        extra = f"EO {pick['eo']:.1f}%  •  {extra}"
     draw.text((panel_x+5, y+337), extra,
               font=_fitted(draw, extra, 21, right-panel_x-18), fill=NAVY, anchor="lm")
     _fixtures(draw, pick["strip"], x, y+353, width)

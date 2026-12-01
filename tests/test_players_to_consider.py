@@ -5,7 +5,7 @@ import json
 from PIL import Image, ImageColor
 import pytest
 
-from src.players_to_consider import caption, forecast_lookup, select, verified_eo
+from src.players_to_consider import build_forecasts, caption, eligible_post_slots, forecast_lookup, select, verified_eo
 from src.rendering.players_to_consider import FDR, SIZE, font, player_asset, render
 
 NOW = datetime(2026, 12, 1, 20, tzinfo=timezone.utc)
@@ -103,3 +103,35 @@ def test_eo_counts_include_captaincy():
     assert verified_eo(snapshot, 7, NOW) == {2: 115.0}
     with pytest.raises(ValueError, match="unverified"):
         verified_eo(snapshot, 8, NOW)
+
+
+def test_build_xpts_from_official_rates_and_minutes(inputs):
+    snapshot, history, _, market, now, archive = inputs
+    for f in snapshot["fixtures"]:
+        if f["finished"]:
+            f.update(team_h_score=2, team_a_score=1)
+    for p in snapshot["bootstrap"]["elements"]:
+        p.update(expected_goals_per_90="0.45", expected_assists_per_90="0.30")
+        for row in history[p["id"]]:
+            row["element"] = p["id"]
+    result = build_forecasts(snapshot, history, market, now, archive)
+    gw, picks = select(snapshot, history, result, market, now, archive)
+    assert gw == 7 and len(picks) == 5
+    assert all(0 < pick["xpts1"] < pick["xpts5"] for pick in picks)
+    assert all(row["player_id"] != 6 for row in result["projections"])
+    assert not any(row["gw"] == 9 for row in result["projections"])
+    assert len([row for row in result["projections"] if row["player_id"] == 1 and row["gw"] == 8]) == 2
+    assert all(pick["xpts1"] != pick["form"] for pick in picks)
+
+
+def test_schedule_uses_finished_flag_kickoff_and_stable_dedup_keys(inputs):
+    snapshot = inputs[0]
+    next_fixture = next(f for f in snapshot["fixtures"] if f["event"] == 7)
+    next_fixture["kickoff_time"] = "2026-12-03T17:30:00Z"
+    after = datetime(2026, 12, 2, 16, 10, tzinfo=timezone.utc)
+    key = "2026-08-22:gw7:gw-finished"
+    assert eligible_post_slots(snapshot, after, set()) == [key]
+    assert eligible_post_slots(snapshot, after, {key}) == []
+    lead = datetime(2026, 12, 2, 17, 30, tzinfo=timezone.utc)
+    assert eligible_post_slots(snapshot, lead, {key}) == ["2026-08-22:gw7:24h-before-kickoff"]
+    assert eligible_post_slots(snapshot, lead + timedelta(minutes=10), {key}) == []
