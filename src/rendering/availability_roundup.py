@@ -53,7 +53,7 @@ def _panel(image, left, top, width, title, color, rows, row_height, badges, *, l
     draw.text((left+20, top+27), title, fill=WHITE, font=_font(31), anchor="lm")
     draw.text((right-20, top+27), str(len(rows)), fill=WHITE, font=_font(25), anchor="rm")
     draw.rectangle((left+2, top+57, right-2, top+91), fill="#F0F2F4")
-    draw.text((left+12, top+74), "PLAYER  /  CLUB  /  POS  /  PRICE", fill=INK, font=_font(20), anchor="lm")
+    draw.text((left+12, top+74), "PLAYER · CLUB · POS · PRICE", fill=INK, font=_font(19), anchor="lm")
     draw.text((left+344, top+74), "LAST 3 STARTS" if likely else "OFFICIAL FPL UPDATE",
               fill=INK, font=_font(20), anchor="lm")
     draw.text((right-89, top+74), "NEXT 3 FDR", fill=INK, font=_font(19), anchor="mm")
