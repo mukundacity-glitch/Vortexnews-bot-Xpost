@@ -31,7 +31,7 @@ jobs:
       - name: Lint new scheduler code
         run: |
           pip install ruff==0.11.13
-          python -m ruff check --select E9,F63,F7,F82,F401 src/central_scheduler.py tools/three_post_dryrun.py tools/press_template_preview.py tests/test_central_scheduler.py
+          python -m ruff check --select E9,F63,F7,F82,F401 src/central_scheduler.py tools/three_post_dryrun.py tools/press_template_preview.py tests/test_central_scheduler.py src/press_schedule.py src/press_reports.py tests/test_press_schedule.py tests/test_press_reports.py src/press_window_preview.py tests/test_press_window_preview.py src/projected_goals.py src/projected_schedule.py src/rendering/projected_goals.py tests/test_projected_goals.py src/players_to_consider.py src/rendering/players_to_consider.py tests/test_players_to_consider.py
       - name: Render existing press template with non-publishable fixture
         run: python -m tools.press_template_preview
       - name: Upload press template preview
@@ -41,3 +41,14 @@ jobs:
           path: queue/dryrun/02_press_conference_fixture.png
           if-no-files-found: error
 
+
+      - name: Run public-data preview on the press feature branch
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/feature/press-conference-schedule-review' || github.ref == 'refs/heads/feature/projected-goals-schedule-review' || github.ref == 'refs/heads/feature/daily-players-to-consider')
+        run: python -m tools.three_post_dryrun
+      - name: Upload data-driven preview or explicit skip report
+        if: always() && github.event_name == 'push' && (github.ref == 'refs/heads/feature/press-conference-schedule-review' || github.ref == 'refs/heads/feature/projected-goals-schedule-review' || github.ref == 'refs/heads/feature/daily-players-to-consider')
+        uses: actions/upload-artifact@v4
+        with:
+          name: press-window-dry-run
+          path: queue/dryrun/
+          if-no-files-found: warn

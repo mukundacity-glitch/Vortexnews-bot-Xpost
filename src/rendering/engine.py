@@ -89,6 +89,8 @@ class MasterGraphicRenderer:
         self.sources = sources
         self.fpl_data = fpl_data
         self.branding = Path("assets/branding")
+        self.strict_press_crests = False
+        self._press_crests = {}
 
     def render(self, decision: VerificationDecision, output_path: str | Path) -> str:
         if not decision.may_publish:
@@ -535,6 +537,17 @@ class MasterGraphicRenderer:
 
     # ── Press-conference body ───────────────────────────────────────────
 
+    def _required_press_crest(self, item):
+        club = self._roundup_club(item)
+        if not club:
+            return None
+        if club not in self._press_crests:
+            self._press_crests[club] = resolve_club_logo(club, fpl_data=self.fpl_data)
+        crest = self._press_crests[club]
+        if self.strict_press_crests and crest is None:
+            raise ValueError("required official club crest unavailable: " + club)
+        return crest
+
     def _press_body(self, image: Image.Image, decision: VerificationDecision) -> None:
         facts = decision.verified_facts
         top, bottom = 410, 1870
@@ -647,6 +660,10 @@ class MasterGraphicRenderer:
                 font=font(min(38, max(24, badge_d-22)), "bold"), fill=WHITE,
             )
             text_x = badge[2]+20
+            if self.strict_press_crests:
+                crest = self._required_press_crest(item)
+                if crest is not None:
+                    paste_contain(image, crest, (badge[0], badge[1], badge[2], badge[3]))
             text_w = row[2]-text_x-20
             max_lines = 2 if row_h >= 95 else 1
             tf, lines, step = fit_wrapped_text(
@@ -683,6 +700,11 @@ class MasterGraphicRenderer:
                 fill=GOLD,
             )
             text_x = quote_box[0]+92
+            if self.strict_press_crests:
+                crest = self._required_press_crest(quote)
+                if crest is not None:
+                    paste_contain(image, crest, (quote_box[0]+12, quote_box[1]+12,
+                                                  quote_box[0]+80, quote_box[1]+80))
             text_w = quote_box[2]-text_x-24
             qf, lines, step = fit_wrapped_text(
                 draw, quote, text_w, quote_box[3]-quote_box[1]-24, 3,
@@ -763,7 +785,8 @@ class MasterGraphicRenderer:
         logo_x = badge[2]+8
         logo_size = min(52, max(30, row_h-12))
         club = self._roundup_club(item)
-        crest = resolve_club_logo(club, fpl_data=self.fpl_data) if club else None
+        crest = (self._required_press_crest(item) if self.strict_press_crests else
+                 resolve_club_logo(club, fpl_data=self.fpl_data) if club else None)
         if crest:
             paste_contain(
                 image, crest,
