@@ -39,9 +39,7 @@ jobs:
         id: restore_valid
         uses: actions/cache/restore@v4
         with:
-          path: |
-            data/verification.sqlite3
-            data/posted_news.json
+          path: data/verification.sqlite3
           key: verification-v2-valid-${{ github.repository_id }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             verification-v2-valid-${{ github.repository_id }}-
@@ -51,15 +49,12 @@ jobs:
         if: steps.restore_valid.outputs.cache-matched-key == '' && vars.VERIFICATION_RECOVERY_COMPLETE != 'true'
         uses: actions/cache/restore@v4
         with:
-          path: |
-            data/verification.sqlite3
-            data/posted_news.json
+          path: data/verification.sqlite3
           key: verification-v2-1270332010-45966730556
           fail-on-cache-miss: true
 
-      - name: Preserve latest tracked posting ledger on historical recovery
-        if: steps.restore_history.outcome == 'success'
-        run: git restore --source=HEAD -- data/posted_news.json
+      # Keep the current tracked posting ledger untouched. The historical
+      # cache was created with only the SQLite path; cache versions depend on paths.
 
       - name: Verify recovered database before any processing
         run: |
@@ -202,9 +197,7 @@ jobs:
         if: always() && steps.verify_db.outcome == 'success'
         uses: actions/cache/save@v4
         with:
-          path: |
-            data/verification.sqlite3
-            data/posted_news.json
+          path: data/verification.sqlite3
           key: verification-v2-valid-${{ github.repository_id }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Recovery status
