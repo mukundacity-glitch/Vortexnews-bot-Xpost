@@ -221,3 +221,35 @@ def test_club_crest_requires_current_fpl_team_record(monkeypatch):
     })
     monkeypatch.setattr(assets, "_download_image", lambda *args, **kwargs: None)
     assert assets.resolve_club_logo("Arsenal", fpl_data={"teams": [], "elements": []}) is None
+
+
+def test_legacy_news_collector_does_not_query_fotmob(monkeypatch):
+    from types import SimpleNamespace
+    from src.verification import ingestion
+    from src.verification.documents import FeedRegistry
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("external news request attempted")
+
+    monkeypatch.setattr(ingestion, "_fetch_fotmob_transfers", forbidden)
+    monkeypatch.setattr(ingestion.requests, "get", forbidden)
+    runtime = SimpleNamespace(feeds=FeedRegistry.load("config/feeds.json"))
+    rows, health = ingestion.fetch_configured_news(runtime)
+    assert rows == []
+    assert health["fotmob_items"] == 0
+
+
+def test_official_analysis_helpers():
+    from src.fpl_feed import validate_live, team_form, _season_stage_from_counts
+
+    assert _season_stage_from_counts(0, 0) == "PRESEASON"
+    assert _season_stage_from_counts(2, 20) == "EARLY_SEASON"
+    assert _season_stage_from_counts(25, 250) == "LATE_SEASON"
+    data = {"events": [{"id": 1, "finished": True}, {"id": 2, "is_next": True}],
+            "teams": [{}] * 20, "elements": [{}] * 100}
+    assert validate_live(data, [{}] * 380) == (2, 1)
+    fixture = {"team_h": 1, "team_a": 2, "team_h_score": 2,
+               "team_a_score": 0, "finished": True}
+    rows = team_form({1: "A", 2: "B"}, [fixture])
+    assert rows == [[1, "A", 1, 1, 0, 0, 2, 0, 3, 1],
+                    [2, "B", 1, 0, 0, 1, 0, 2, 0, 0]]
