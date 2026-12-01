@@ -234,3 +234,19 @@ def check_solio_team_projections(reference, rows, *, goals_tolerance=0.35,
                 abs(cs - sections["cs"][key]) > clean_sheet_tolerance):
             raise ValueError(f"Projection discrepancy for {row['team']}")
     return True
+
+
+def load_market_inputs():
+    """Read-only entry point for the future projection post.
+
+    Get the canonical FPL gameweek/fixtures first, join fresh market quotes
+    against those fixtures, and require a current independent Solio reference.
+    This function does not render, publish, or claim team projections are
+    verified: callers must compare their own calculated rows before posting.
+    """
+    from src.fpl_feed import fetch_analysis_snapshot
+
+    snapshot = fetch_analysis_snapshot()
+    matches = match_market_fixtures(snapshot, fetch_market_odds())
+    reference = fetch_solio_reference(snapshot["next_gameweek"])
+    return {"snapshot": snapshot, "markets": matches, "solio": reference}
