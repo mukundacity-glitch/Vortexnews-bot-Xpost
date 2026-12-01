@@ -306,3 +306,51 @@ def test_local_match_history_is_idempotent_and_preserves_historical_seed(tmp_pat
     with pytest.raises(ValueError, match="omits"):
         update_match_history(bootstrap, fixtures, path)
     assert path.read_bytes() == saved
+
+
+def test_market_input_loader_joins_official_fixtures_and_requires_solio(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    import pytest
+    from src import fpl_feed, market_odds
+
+    now = datetime.now(timezone.utc)
+    kickoff = (now + timedelta(days=2)).isoformat()
+    stamp = (now - timedelta(minutes=5)).isoformat()
+    snapshot = {
+        "next_gameweek": 14,
+        "bootstrap": {"teams": [{"id": 1, "name": "Man Utd"},
+                                {"id": 2, "name": "Coventry"}]},
+        "fixtures": [{"id": 123, "event": 14, "team_h": 1, "team_a": 2,
+                      "kickoff_time": kickoff, "started": False}],
+    }
+    quotes = [{
+        "home_team": "Manchester United", "away_team": "Coventry City",
+        "commence_time": kickoff, "bookmakers": [{"markets": [
+            {"key": "h2h", "last_update": stamp, "outcomes": [
+                {"name": "Manchester United", "price": 1.8},
+                {"name": "Draw", "price": 4.0},
+                {"name": "Coventry City", "price": 5.0}]},
+            {"key": "totals", "last_update": stamp, "outcomes": [
+                {"name": "Over", "point": 2.5, "price": 2.0},
+                {"name": "Under", "point": 2.5, "price": 2.0}]},
+        ]}],
+    }]
+    class Response:
+        text = f"# FPL Gameweek 14 Projections & Best Picks\n- Generated: {stamp}\n"
+        def raise_for_status(self):
+            pass
+
+    monkeypatch.setattr(fpl_feed, "fetch_analysis_snapshot", lambda: snapshot)
+    monkeypatch.setattr(market_odds, "fetch_market_odds", lambda: quotes)
+    monkeypatch.setattr(market_odds.requests, "get", lambda *a, **kw: Response())
+    result = market_odds.load_market_inputs()
+    assert result["markets"][0]["fixture_id"] == 123
+    assert result["markets"][0]["over_probability"] == 0.5
+    assert result["solio"]["gameweek"] == 14
+    quotes[0]["away_team"] = "Chelsea"
+    with pytest.raises(ValueError, match="missing, ambiguous"):
+        market_odds.load_market_inputs()
+    quotes[0]["away_team"] = "Coventry City"
+    Response.text = f"# FPL Gameweek 13 Projections & Best Picks\n- Generated: {stamp}\n"
+    with pytest.raises(ValueError, match="mismatched"):
+        market_odds.load_market_inputs()
