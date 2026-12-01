@@ -39,12 +39,6 @@ jobs:
           python-version: "3.11"
       - name: Install dependencies
         run: pip install -r requirements.txt
-      - name: Verify live official, market and reference inputs (migration only)
-        if: github.head_ref == 'fix/official-fpl-data-sources' && github.event.pull_request.head.repo.full_name == github.repository
-        env:
-          ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
-        run: |
-          python -c "from src.market_odds import load_market_inputs; d=load_market_inputs(); print('Verified gameweek:', d['snapshot']['next_gameweek'], 'Matched fixtures:', len(d['markets']), 'Solio timestamp:', d['solio']['generated_at'])"
       - name: Run full regression suite
         run: python -m pytest -q
 
