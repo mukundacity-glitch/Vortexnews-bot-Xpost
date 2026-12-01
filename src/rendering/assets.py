@@ -130,10 +130,20 @@ def _fpl_player_image(
         code = int(player["code"])
     except (TypeError, ValueError):
         return None
-    return _download_image(
-        f"https://resources.premierleague.com/premierleague/photos/players/250x250/p{code}.png",
-        _safe_name("fpl_player", code),
-    )
+    if code <= 0:
+        return None
+    cache = _safe_name("fpl_player", code)
+    # Current official CDN paths first; retain the older official path only
+    # as a fallback for players whose images have not migrated.
+    for path in (
+        f"premierleague25/photos/players/250x250/{code}.png",
+        f"premierleague25/photos/players/110x140/{code}.png",
+        f"premierleague/photos/players/250x250/p{code}.png",
+    ):
+        image = _download_image(f"https://resources.premierleague.com/{path}", cache)
+        if image is not None:
+            return image
+    return None
 
 
 def resolve_player_image(

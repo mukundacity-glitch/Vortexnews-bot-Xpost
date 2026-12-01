@@ -79,6 +79,7 @@ def create_verified_card(
         crest = resolve_club_logo(club, fpl_data=data)
         if crest is None:
             raise RenderingAuthorizationError("live post blocked: current FPL club crest unavailable")
+        fpl_data = data
 
     if decision.event_type == EventType.TRANSFER:
         validation = (
