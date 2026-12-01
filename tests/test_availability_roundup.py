@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 
 from PIL import Image
 
-from src.availability_roundup import build_roundup, candidate_slot, caption
+from src.availability_roundup import audit_text, build_roundup, candidate_slot, caption
 from src.rendering.availability_roundup import render
 
 NOW = datetime(2026, 12, 2, 15, 10, tzinfo=timezone.utc)
@@ -47,6 +47,10 @@ def test_roundup_uses_recent_flags_and_confirmed_minutes(tmp_path):
     assert report["rows"]["likely"][0]["fixtures"] == [(14, "CHE", "H", 2), (15, "CHE", "H", 2), (16, "CHE", "H", 2)]
     text = caption(report)
     assert "Suspended: Player 2" in text and "Likely starters: Player 4" in text
+    assert len(text) <= 280
+    audit = audit_text(report)
+    assert "FPL chance: 75" in audit and "261 minutes from three starts" in audit
+    assert "GW14 CHE (H) FDR 2" in audit
     output = tmp_path / "availability.png"
     render(report, output)
     with Image.open(output) as image:
