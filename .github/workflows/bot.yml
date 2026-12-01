@@ -47,7 +47,7 @@ jobs:
               image.verify()
           with Image.open("queue/dryrun/five-fpl-picks.png") as image:
               assert image.size == (1920, 1080)
-              assert image.getpixel((0, 0)) == (255, 255, 255)
+              assert image.getpixel((10, 400)) == (255, 255, 255)
           PY
       - uses: actions/upload-artifact@v4
         with:
