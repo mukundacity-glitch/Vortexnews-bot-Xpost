@@ -106,8 +106,11 @@ def render(picks, gameweek, output, *, portrait_loader=player_asset, badge_loade
     # Exact owner artwork for logo header ends and footer; no recreated logo.
     with Image.open(MASTER_ARTWORK) as source:
         art = ImageOps.fit(source.convert("RGB"), SIZE, Image.Resampling.LANCZOS)
-        for box in ((0,0,390,117),(1620,0,1920,117),(0,1000,1920,1080)):
-            image.paste(art.crop(box),box[:2])
+        image.paste(art.crop((0,1000,1920,1080)),(0,1000))
+    for file, box in (("fpl_vortex_full.png",(18,8,390,118)),
+                      ("premier_league.png",(1630,8,1902,118))):
+        with Image.open(ASSETS / "branding" / file) as logo:
+            paste_contain(image,logo.convert("RGBA"),box)
     draw = ImageDraw.Draw(image)
     draw.rounded_rectangle((400,10,1610,65),radius=16,fill=NAVY)
     _text(draw,"AVAILABILITY & TRANSFER DECISIONS",1005,37,1180,43,GOLD,"mm")
