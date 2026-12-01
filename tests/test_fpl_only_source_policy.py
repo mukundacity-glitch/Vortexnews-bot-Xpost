@@ -253,3 +253,24 @@ def test_official_analysis_helpers():
     rows = team_form({1: "A", 2: "B"}, [fixture])
     assert rows == [[1, "A", 1, 1, 0, 0, 2, 0, 3, 1],
                     [2, "B", 1, 0, 0, 1, 0, 2, 0, 0]]
+
+
+def test_market_devig_and_solio_fail_closed():
+    import pytest
+    from src.market_odds import no_vig_prob, check_solio_team_projections
+
+    assert no_vig_prob([2, 2]) == [0.5, 0.5]
+    assert no_vig_prob([1, 2]) is None
+    assert no_vig_prob([float("nan"), 2]) is None
+    reference = {"text": """## Best clean sheet odds for Gameweek 14
+| 1 | Man Utd | vs COV | 1.05 | 35% |
+## Best attacking fixtures for Gameweek 14
+| 1 | Man Utd | vs COV | 2.29 | 1.05 |
+"""}
+    row = {"team": "Manchester United", "projected_goals": 2.3,
+           "clean_sheet_probability": 0.35}
+    assert check_solio_team_projections(reference, [row])
+    with pytest.raises(ValueError, match="discrepancy"):
+        check_solio_team_projections(reference, [{**row, "projected_goals": 4}])
+    with pytest.raises(ValueError, match="incomplete"):
+        check_solio_team_projections(reference, [{**row, "team": "Arsenal"}])
