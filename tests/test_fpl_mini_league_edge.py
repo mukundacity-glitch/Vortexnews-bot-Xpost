@@ -126,6 +126,8 @@ class EdgeTests(unittest.TestCase):
                                  "text": json.dumps({"approved": True, "reason": "Exact mark retained"})}],
                 }]}
 
+            edition_dir = root / "edition"
+            edition_dir.mkdir()
             with (
                 patch.object(edge, "MASTER_ARTWORK", master_path),
                 patch.object(edge, "player_references", return_value=([("player-7.png", b"player")], "Player One (Club)")),
@@ -137,7 +139,7 @@ class EdgeTests(unittest.TestCase):
                 output = edge.create_graphic(
                     {"checked_at": "2026-09-30T12:00:00+00:00"},
                     self.post,
-                    root / "edition",
+                    edition_dir,
                 )
 
             self.assertTrue(output.is_file())
