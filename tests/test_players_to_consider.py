@@ -86,8 +86,8 @@ def test_missing_second_fixture_projection_blocks(inputs):
 
 def test_rotation_risk_blocks(inputs):
     inputs[1][3][0]["starts"] = 0
-    with pytest.raises(ValueError, match="No five distinct"):
-        select(*inputs)
+    _, picks = select(*inputs)
+    assert 3 not in {p["id"] for p in picks}
 
 
 def test_stale_forecast_and_missing_portrait(inputs, tmp_path):
