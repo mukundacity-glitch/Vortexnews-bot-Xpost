@@ -365,7 +365,7 @@ def run() -> dict:
                 report["details"]["price_post"] = post
                 report["families"][0] = status("A) Potential Price Changes",
                     "DRAFT READY — NOT PUBLISHED",
-                    "Official FPL transfer-pressure estimate; not a calibrated price-change probability.")
+                    "Official FPL next-update targets and likelihood; predictions are not guaranteed.")
                 state["price_snapshot_season"] = post["season"]
             except (ValueError, OSError, KeyError, TypeError) as exc:
                 report["details"]["price_post_error"] = str(exc)
