@@ -1,0 +1,84 @@
+name: "02 - FPLVORTEX Price Watch & Projections"
+
+# GitHub Actions cron is UTC and does not follow US daylight saving time.
+# 00:00 UTC is 7:00 PM ET in standard time and 8:00 PM ET in daylight time.
+# This is a once-daily catch-up run, not an event watcher.
+on:
+  schedule:
+    - cron: "0 0 * * *"
+  workflow_dispatch: {}
+  pull_request:
+    paths:
+      - "task2_price_watch.py"
+      - "tests/test_task2_price_watch.py"
+      - ".github/workflows/task2-price-watch.yml"
+      - "requirements.txt"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fpl-vortex-task2
+  cancel-in-progress: false
+
+jobs:
+  test:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Run full regression suite
+        run: python -m pytest -q
+
+  task2:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run Task 2 status and data checks
+        id: task2
+        run: python task2_price_watch.py
+
+      - name: Upload Task 2 report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: task2-report-${{ github.run_id }}
+          path: |
+            artifacts/task2/status.json
+            data/task2_state.json
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Persist official price observation
+        if: success()
+        run: |
+          if git diff --quiet -- data/task2_state.json; then
+            echo "No state changes."
+            exit 0
+          fi
+          git config user.name "fpl-vortex-task2"
+          git config user.email "bot@users.noreply.github.com"
+          git add data/task2_state.json
+          git commit -m "chore(task2): save official FPL price observation [skip ci]"
+          git push
