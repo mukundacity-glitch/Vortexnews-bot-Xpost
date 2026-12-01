@@ -61,3 +61,24 @@ def test_deadline_included_in_fingerprint(tmp_path):
     bootstrap["events"][2]["deadline_time"] = (deadline+timedelta(minutes=15)).isoformat()
     changed = plan(bootstrap, fixtures, now, archive)
     assert changed["fingerprint"] != original["fingerprint"]
+
+
+def test_scheduled_release_uses_uk_time_and_deadline(tmp_path):
+    from tools.press_early_preview import release_target, select_event
+    bootstrap, fixtures, now, deadline, archive = example(tmp_path)
+    event = select_event(bootstrap, now)
+    target = release_target(event)
+    assert target.isoformat() == "2026-12-04T16:30:00+00:00"
+    assert plan(bootstrap, fixtures, now, archive, scheduled=True)["state"] == "collecting_until_release_target"
+    ready = plan(bootstrap, fixtures, target, archive, scheduled=True)
+    assert ready["state"] == "ready"
+    assert ready["cycle_key"] == plan(bootstrap, fixtures, target+timedelta(minutes=20), archive, scheduled=True)["cycle_key"]
+    assert plan(bootstrap, fixtures, deadline-timedelta(minutes=30), archive, scheduled=True)["state"] == "too_late_for_full_pre_deadline_sequence"
+
+
+def test_evening_deadline_reserves_two_hours():
+    from tools.press_early_preview import release_target
+    deadline = datetime(2026, 12, 1, 18, 30, tzinfo=timezone.utc)
+    assert release_target({"deadline": deadline}) == deadline - timedelta(hours=2)
+    earlier = datetime(2026, 12, 1, 15, 0, tzinfo=timezone.utc)
+    assert release_target({"deadline": earlier}) == earlier - timedelta(hours=2)

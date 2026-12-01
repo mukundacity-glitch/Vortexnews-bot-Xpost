@@ -25,27 +25,32 @@ jobs:
       - run: pip install -r requirements.txt
       - if: github.event_name == 'pull_request'
         run: python -m pytest -q tests/test_press_early_preview.py tests/test_press_delivery.py
-      - name: Restore last generated fingerprint
+      - name: Restore last generated gameweek
         if: github.event_name != 'pull_request'
         uses: actions/cache/restore@v4
         with:
           path: .cache/press-early/state.json
-          key: press-early-${{ github.repository_id }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: press-once-v2-${{ github.repository_id }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            press-early-${{ github.repository_id }}-
+            press-once-v2-${{ github.repository_id }}-
       - name: Official FPL early team news (no X credentials or publisher)
         env:
           ENABLE_AUTOPOST: 'false'
           DRY_RUN: 'true'
-        run: python -m tools.press_early_preview --output-dir artifacts/press-early --state-file .cache/press-early/state.json
-      - name: Persist fingerprint after draft generation
-        if: github.event_name != 'pull_request' && hashFiles('artifacts/press-early/team_news.txt') != ''
-        uses: actions/cache/save@v4
-        with:
-          path: .cache/press-early/state.json
-          key: press-early-${{ github.repository_id }}-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            python -m tools.press_early_preview --scheduled --output-dir artifacts/press-early --state-file .cache/press-early/state.json
+          else
+            python -m tools.press_early_preview --output-dir artifacts/press-early
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: press-early-preview
           path: artifacts/press-early/
           if-no-files-found: error
+      - name: Persist gameweek lock after artifact upload
+        if: github.event_name == 'schedule' && hashFiles('artifacts/press-early/team_news.txt') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: .cache/press-early/state.json
+          key: press-once-v2-${{ github.repository_id }}-${{ github.run_id }}-${{ github.run_attempt }}
