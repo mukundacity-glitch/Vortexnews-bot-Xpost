@@ -303,23 +303,27 @@ def official_price_fixture():
         "elements": [
             {"id": 1, "code": 101, "web_name": "Example Rise", "team": 1,
              "now_cost": 75, "selected_by_percent": "10", "transfers_in_event": 30000,
-             "transfers_out_event": 10000},
+             "transfers_out_event": 10000, "price_change_calibrating": False,
+             "price_change_percent": "93.0", "price_change_projections": [{"offset": 0, "projected_percent": "103.6", "likelihood": 5}]},
             {"id": 2, "code": 102, "web_name": "Example Drop", "team": 2,
              "now_cost": 64, "selected_by_percent": "5", "transfers_in_event": 1000,
-             "transfers_out_event": 6000},
+             "transfers_out_event": 6000, "price_change_calibrating": False,
+             "price_change_percent": "-87.0", "price_change_projections": [{"offset": 0, "projected_percent": "-98.5", "likelihood": -4}]},
         ],
     }
 
 
-def test_price_post_uses_official_pressure_and_season_scoped_confirmations():
+def test_price_post_uses_official_predictions_and_season_scoped_confirmations():
     from src.rendering.price_watch import price_report, caption
     data = official_price_fixture()
     state = {"price_snapshot_season": "2026-27", "price_snapshot_observed_at": "2026-12-01T00:00:00Z",
              "price_snapshot": {"1": {"code": 101, "now_cost": 74},
                                 "2": {"code": 999, "now_cost": 65}}}
     report = price_report(data, state, "2026-12-01T12:00:00Z")
-    assert report["rises"][0]["pressure"] == 200.0
-    assert report["drops"][0]["pressure"] == -100.0
+    assert report["rises"][0]["target"] == 103.6
+    assert report["rises"][0]["label"] == "Very Likely"
+    assert report["drops"][0]["target"] == -98.5
+    assert report["drops"][0]["label"] == "Likely"
     assert len(report["confirmed"]) == 1
     assert report["confirmed"][0]["change_m"] == 0.1
     assert "not guaranteed" in caption(report)
@@ -349,3 +353,13 @@ def test_price_post_withholds_output_on_missing_official_media(tmp_path):
                                   tmp_path, media=lambda row: (None, None))
     assert not (tmp_path / "price_watch.png").exists()
     assert not (tmp_path / "price_watch.txt").exists()
+
+
+def test_price_post_rejects_uncalibrated_or_locked_predictions():
+    import pytest
+    from src.rendering.price_watch import price_report
+    data = official_price_fixture()
+    data["elements"][0]["price_change_calibrating"] = True
+    data["elements"][1]["price_change_locked_until"] = "2026-12-02T12:00:00Z"
+    with pytest.raises(ValueError, match="No calibrated official"):
+        price_report(data, {}, "2026-12-01T12:00:00Z")
