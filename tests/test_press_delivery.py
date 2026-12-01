@@ -11,9 +11,9 @@ from tools import press_publish as press
 
 
 def test_official_press_dry_run_uses_local_artwork_and_archived_fixtures(monkeypatch, tmp_path, capsys):
-    from PIL import Image
+    from PIL import Image, ImageColor
     from src import fpl_feed
-    from src.rendering.press_preview import PANELS
+    from src.rendering.press_preview import CORAL, GOLD, PANELS, PURPLE
 
     now = datetime(2026, 12, 1, 20, tzinfo=timezone.utc)
     history = tmp_path / "history.json"
@@ -56,8 +56,11 @@ def test_official_press_dry_run_uses_local_artwork_and_archived_fixtures(monkeyp
     assert PANELS[0][2] - PANELS[0][0] == PANELS[1][2] - PANELS[1][0] == 924
     with Image.open(tmp_path / "press_conference.png") as graphic:
         assert graphic.size == (1920, 1080)
-        assert graphic.getpixel((25, 300)) == (214, 181, 109)
-        assert graphic.getpixel((973, 300)) == (4, 245, 255)
+        assert graphic.getpixel((25, 300)) == graphic.getpixel((973, 300)) == ImageColor.getrgb(PURPLE)
+        left = graphic.crop((620, 250, 925, 295)).getcolors(20000)
+        right = graphic.crop((1568, 250, 1873, 295)).getcolors(20000)
+        assert ImageColor.getrgb(CORAL) in {color for _, color in left}
+        assert ImageColor.getrgb(GOLD) in {color for _, color in right}
 
 
 @pytest.mark.parametrize("late", [False, True])

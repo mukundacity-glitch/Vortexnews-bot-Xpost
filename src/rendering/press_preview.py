@@ -3,13 +3,14 @@ from __future__ import annotations
 
 import json
 from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from PIL import Image, ImageDraw, ImageOps
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps
 
-from .brand import CYAN, DEEP_PURPLE, GOLD, MINT, MUTED, WHITE, MASTER_ARTWORK
-from .layout import alpha_panel, fit_wrapped_text, font, truncate
+from .brand import MASTER_ARTWORK
+from .layout import truncate
 
 SIZE = (1920, 1080)
 PANELS = ((24, 164, 948, 968), (972, 164, 1896, 968))
@@ -17,6 +18,14 @@ ROWS_PER_COLUMN = 6
 STATUS = {"i": "Injured", "d": "Doubt", "s": "Suspended"}
 ARTWORK = MASTER_ARTWORK.with_name("file_000000000bac81f99f529f38efcd282a.png")
 EASTERN = ZoneInfo("America/New_York")
+
+# Palette, typography, and panel treatment from Telegram-Bot/vortex/press_graphic.py (13/51).
+WHITE = "#f8f7ff"
+GOLD = "#ffed38"
+MUTED = "#c2c2e3"
+PURPLE = "#b950ff"
+CORAL = "#ff6978"
+STATUS_COLOR = {"i": CORAL, "d": GOLD, "s": CORAL}
 
 
 def _timestamp(value):
@@ -80,45 +89,98 @@ def press_updates(bootstrap, fixtures, event, now, history_path):
     )
 
 
+@lru_cache(maxsize=128)
+def _font(size, *, bold=False, italic=False):
+    suffix = "-BoldOblique" if bold and italic else "-Bold" if bold else "-Oblique" if italic else ""
+    try:
+        return ImageFont.truetype("DejaVuSansCondensed" + suffix + ".ttf", size)
+    except OSError:
+        return ImageFont.truetype("DejaVuSans" + suffix + ".ttf", size)
+
+
+def _broadcast_canvas():
+    width, height = SIZE
+    gradient = Image.new("RGB", (1, height))
+    gradient.putdata([(int(7 + 8*y/height), int(7 + 3*y/height), int(22 + 30*y/height))
+                      for y in range(height)])
+    glow = Image.new("RGB", SIZE)
+    draw = ImageDraw.Draw(glow)
+    draw.ellipse((-430, 260, 470, 1160), fill="#480391")
+    draw.ellipse((1450, -180, 2370, 1220), fill="#004ac0")
+    draw.ellipse((390, -350, 1500, 200), fill="#7100bf")
+    return ImageChops.screen(gradient.resize((width, height)), glow.filter(ImageFilter.GaussianBlur(120)))
+
+
+def _card(draw, box, radius=18, *, strong=False, banner=False):
+    x, y, right, bottom = box
+    for offset in (12, 8, 4):
+        edge = ("#36156b" if offset > 4 else "#7937d0") if strong else "#24103d"
+        draw.rounded_rectangle((x-offset, y-offset, right+offset, bottom+offset),
+                               radius=radius+offset, outline=edge, width=2)
+    draw.rounded_rectangle(box, radius=radius, fill="#381193" if banner else "#100b2b",
+                           outline=PURPLE, width=3 if strong else 1)
+    draw.line((x+radius, y+2, right-radius, y+2), fill="#e4baff" if strong else "#7852b9", width=2)
+    if banner:
+        draw.rounded_rectangle((x+3, y+3, right-3, y+max(5, (bottom-y)//2)),
+                               radius=max(5, radius-3), fill="#5820d0")
+        draw.line((x+radius, y+3, right-radius, y+3), fill="#f0c6ff", width=2)
+
+
+def _body_lines(draw, text, face, width):
+    words = text.split()
+    current = []
+    for index, word in enumerate(words):
+        line = " ".join([*current, word])
+        if current and draw.textlength(line, font=face) > width:
+            return [truncate(draw, " ".join(current), face, width),
+                    truncate(draw, " ".join(words[index:]), face, width)]
+        current.append(word)
+    return [truncate(draw, " ".join(current), face, width)]
+
+
 def render_press_preview(event, columns, observed_at, destination):
+    image = _broadcast_canvas()
     with Image.open(ARTWORK) as artwork:
-        image = ImageOps.fit(artwork.convert("RGB"), SIZE, Image.Resampling.LANCZOS)
+        artwork = ImageOps.fit(artwork.convert("RGB"), SIZE, Image.Resampling.LANCZOS)
+        for box in ((0, 0, 698, 151), (1580, 0, 1920, 151), (0, 984, 1920, 1080)):
+            image.paste(artwork.crop(box), box[:2])
     draw = ImageDraw.Draw(image)
-    draw.text((742, 18), "PRESS CONFERENCE", font=font(61, "condensed"), fill=WHITE,
-              stroke_width=2, stroke_fill=DEEP_PURPLE)
-    draw.text((744, 88), f"GW{event['event_id']}  •  OFFICIAL FPL TEAM NEWS",
-              font=font(34, "condensed"), fill=MINT)
-    draw.text((744, 126), observed_at.astimezone(EASTERN).strftime("FPL data checked %d %b, %I:%M %p ET"),
-              font=font(24, "regular"), fill=WHITE)
+    _card(draw, (710, 14, 1563, 111), 24, strong=True, banner=True)
+    draw.text((1136, 35), "PRESS CONFERENCE", anchor="mt",
+              font=_font(57, bold=True, italic=True), fill=WHITE)
+    stamp = observed_at.astimezone(EASTERN).strftime("%d %b %Y • %I:%M %p ET")
+    draw.text((1136, 126), f"GW{event['event_id']}  •  OFFICIAL FPL  •  {stamp}",
+              anchor="mt", font=_font(22, bold=True), fill=GOLD)
+    draw.line((16, 151, 1904, 151), fill="#8e44ff", width=3)
 
     headings = ("INJURIES, RETURNS & SUSPENSIONS", "FITNESS DOUBTS")
-    for box, rows, heading, accent in zip(PANELS, columns, headings, (GOLD, CYAN), strict=True):
+    for box, rows, heading in zip(PANELS, columns, headings, strict=True):
         x, y, right, _ = box
-        alpha_panel(image, box, fill=(12, 4, 28, 238), outline=(*accent, 255),
-                    width=3, radius=22, glow=True)
-        draw.text((x + 26, y + 15), heading, font=font(43, "condensed"), fill=accent)
-        draw.line((x + 24, y + 67, right - 24, y + 67), fill=accent, width=2)
+        _card(draw, box, 26, strong=True)
+        _card(draw, (x+15, y+13, right-15, y+70), 17, strong=True, banner=True)
+        draw.text((x+35, y+29), heading, anchor="lt", font=_font(33, bold=True, italic=True), fill=WHITE)
         if not rows:
-            draw.text((x + 26, y + 93), "No flagged updates in the FPL feed.",
-                      font=font(29, "regular"), fill=WHITE)
+            draw.text((x+30, y+98), "No flagged updates in the FPL feed.", font=_font(28), fill=MUTED)
         for index, row in enumerate(rows):
-            top = y + 80 + index * 119
-            draw.rounded_rectangle((x + 15, top, right - 15, top + 109), radius=13,
-                                   fill=(21, 10, 43), outline=(103, 52, 147), width=2)
-            label = STATUS[row["status"]]
-            if row["status"] == "d" and row["chance"] is not None:
+            top = y+85+index*117
+            _card(draw, (x+15, top, right-15, top+105), 15)
+            status = row["status"]
+            label = STATUS[status]
+            if status == "d" and row["chance"] is not None:
                 label += f"  •  {row['chance']}%"
-            draw.text((right - 31, top + 10), label, anchor="ra", font=font(27), fill=accent)
-            name_font = font(32)
-            draw.text((x + 29, top + 7), truncate(draw, row["name"], name_font, 600),
-                      font=name_font, fill=WHITE)
-            draw.text((x + 29, top + 42), f"{row['club']}  •  {row['opponents']}",
-                      font=font(22), fill=MUTED)
-            note_font, lines, line_height = fit_wrapped_text(
-                draw, row["news"], 864, 43, 2, max_size=24, min_size=19, role="regular",
-            )
-            for n, line in enumerate(lines):
-                draw.text((x + 29, top + 65 + n * line_height), line, font=note_font, fill=WHITE)
+            label_font = _font(27, bold=True)
+            draw.text((right-31, top+10), label, anchor="rt", font=label_font, fill=STATUS_COLOR[status])
+            name_font = _font(32, bold=True)
+            name_width = int(right-x-76-draw.textlength(label, font=label_font))
+            draw.text((x+30, top+9), truncate(draw, row["name"], name_font, name_width),
+                      anchor="lt", font=name_font, fill="#d3b9ff")
+            club = f"{row['club']}  •  {row['opponents']}"
+            club_font = _font(22, bold=True)
+            draw.text((x+30, top+41), truncate(draw, club, club_font, right-x-60),
+                      anchor="lt", font=club_font, fill=MUTED)
+            note_font = _font(23)
+            for line_index, line in enumerate(_body_lines(draw, row["news"], note_font, right-x-60)):
+                draw.text((x+30, top+66+line_index*22), line, anchor="lt", font=note_font, fill=WHITE)
 
     temp = destination.with_suffix(".tmp")
     image.save(temp, "PNG")
