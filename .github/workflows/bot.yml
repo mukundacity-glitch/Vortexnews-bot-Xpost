@@ -204,6 +204,70 @@ jobs:
         if: steps.verify_db.outcome == 'success' && vars.VERIFICATION_RECOVERY_COMPLETE != 'true'
         run: echo 'Database validated; recovery mode active. No X posting attempted.'
 
+      # Preview only after the untouched recovered database has been saved.
+      # All preview changes remain in the ephemeral runner, never in production state.
+      - name: Generate fresh verified graphics without X publishing
+        id: graphics_preview
+        if: steps.verify_db.outcome == 'success' && vars.VERIFICATION_RECOVERY_COMPLETE != 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        env:
+          ENABLE_AUTOPOST: 'false'
+          DRY_RUN: 'true'
+          VERIFICATION_V2_LIVE: 'I_ACCEPT_STRICT_V2'
+          VERIFICATION_V2_ALLOW_DB_REBUILD: ''
+          LIVE_EVENT_SCOPE: injury,suspension
+          SAVE_DRAFTS_TO_DISK: 'true'
+          X_AUTH_TOKEN: ''
+          X_CT0_TOKEN: ''
+          X_POST_AUTH_TOKEN: ''
+          X_POST_CT0_TOKEN: ''
+        run: |
+          rm -f data/fpl_cache.json data/last_run_status.json
+          rm -rf fpl_drafts
+          python main.py --draft-only
+
+      - name: Validate fresh graphics and captions
+        if: always() && steps.graphics_preview.outcome == 'success'
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          from PIL import Image
+          from datetime import datetime, timezone
+          status = json.loads(Path("data/last_run_status.json").read_text())
+          if status.get("posted_count") != 0 or status.get("posting_enabled") or status.get("requested_live_posting"):
+              raise SystemExit("::error::Preview unexpectedly requested or enabled publishing.")
+          if status.get("feed_fail_ratio") != 0 or status.get("no_post_reason") == "verification_runtime_unavailable":
+              raise SystemExit("::error::Official FPL data or verification unavailable.")
+          cache = Path("data/fpl_cache.json")
+          if not cache.is_file() or datetime.now(timezone.utc).timestamp() - cache.stat().st_mtime > 2700:
+              raise SystemExit("::error::Fresh official FPL snapshot not found.")
+          cards = sorted(Path("fpl_drafts").rglob("*.png"))
+          for card in cards:
+              with Image.open(card) as image:
+                  if image.format != "PNG" or min(image.size) < 300:
+                      raise SystemExit(f"::error::Invalid graphic: {card}")
+                  image.verify()
+              caption = card.with_suffix(".txt")
+              if not caption.is_file() or not caption.read_text(encoding="utf-8").strip():
+                  raise SystemExit(f"::error::Caption missing: {card}")
+          print(f"Verified fresh graphics: {len(cards)}; drafts: {status.get('draft_count')}; X posts: 0")
+          if len(cards) != status.get("draft_count") or len(cards) != status.get("queue_count"):
+              raise SystemExit("::error::Not all verified candidates produced unique graphics.")
+          if not cards:
+              raise SystemExit("::error::No new eligible graphics generated. Inspect FPL pipeline decisions; do not fabricate news.")
+          PY
+
+      - name: Upload fresh graphic previews and captions
+        if: always() && steps.graphics_preview.outcome != 'skipped' && steps.graphics_preview.outcome != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fresh-graphics-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            fpl_drafts/**/*
+            data/last_run_status.json
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Check X delivery result
         if: always() && steps.run.outcome == 'success'
         run: python tools/check_posting_result.py
