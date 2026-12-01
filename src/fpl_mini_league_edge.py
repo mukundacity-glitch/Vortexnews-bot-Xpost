@@ -338,14 +338,23 @@ def create_graphic(snapshot: dict[str, Any], post: dict[str, Any], destination: 
         raise RuntimeError("Image API did not return a PNG")
     image_path = destination / "graphic.png"
     brand_image(base64.b64decode(payload["data"][0]["b64_json"], validate=True), image_path)
+    master_artwork = MASTER_ARTWORK.read_bytes()
+    generated_graphic = image_path.read_bytes()
     review = json.loads(response_text(model_response([
-        {"type": "input_text", "text": "Inspect this finished FPL graphic. Approve only if every "
-         "headline, decision, qualifier and supporting line matches the supplied text, nothing is "
-         "cut off or overlapping, all text is readable on mobile, the supplied player identities "
-         "match the portraits, and the supplied FPL VORTEX brand identity is faithfully retained. Text to check: "
-         + json.dumps(post, ensure_ascii=False) + "\nPlayer identities: " + identities},
+        {"type": "input_text", "text": "Compare the TWO supplied images: IMAGE 1 is the exact owner-approved "
+         "FPL VORTEX master artwork; IMAGE 2 is the generated finished graphic. Treat IMAGE 1 as the "
+         "authoritative source of truth for the brand mark. Approve only if the FPL VORTEX mark in IMAGE 2 "
+         "is visibly the same mark as IMAGE 1: do not accept a recreated, approximated, misspelled, altered, "
+         "cropped, obscured, replaced or additional mark, logo, crest or watermark. If you cannot confidently "
+         "verify exact brand-mark fidelity by direct visual comparison, reject. Also approve only if every "
+         "headline, decision, qualifier and supporting line matches the supplied text, nothing is cut off or "
+         "overlapping, all text is readable on mobile, and the supplied player identities match the portraits. "
+         "IMAGE 1 is the master reference, not a second candidate graphic. Text to check: "
+         + json.dumps(post, ensure_ascii=False) + "\\nPlayer identities: " + identities},
         {"type": "input_image", "image_url": "data:image/png;base64," +
-         base64.b64encode(image_path.read_bytes()).decode("ascii")},
+         base64.b64encode(master_artwork).decode("ascii")},
+        {"type": "input_image", "image_url": "data:image/png;base64," +
+         base64.b64encode(generated_graphic).decode("ascii")},
     ], REVIEW_SCHEMA)))
     save_json(destination / "graphic-review.json", review)
     if not review["approved"]:
