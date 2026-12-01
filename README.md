@@ -1,9 +1,10 @@
-# FPL VORTEX — three-post cleanup (draft)
+# FPL VORTEX — approved content lanes (draft)
  
-The approved content scope is exactly:
+The approved content scope is:
 1. Price Rise / Price Change
 2. Press Conference
 3. Projected Goals & Clean Sheet Odds (Live Market Odds only with verified market data)
+4. Daily Players to Consider
 
 The sole workflow on this branch for content generation is manual-only and dry-run.
 It runs `python -m tools.three_post_dryrun`, which does not access X credentials or

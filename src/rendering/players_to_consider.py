@@ -2,7 +2,7 @@
 from pathlib import Path
 from zoneinfo import ZoneInfo
 from PIL import Image, ImageDraw
-from src.rendering.brand import load_master_artwork, CYAN, WHITE, MUTED
+from src.rendering.brand import load_master_artwork, replace_footer_topic, CYAN, WHITE, MUTED
 from src.rendering.layout import CANVAS, font, fit_font, truncate, paste_contain
 from src.rendering.assets import _download_image, _safe_name, resolve_club_logo
 from src.players_to_consider import rationale
@@ -37,6 +37,7 @@ def render(pairs,missing,bootstrap,event,observed_at,zone,transfer_label,root):
     if len(pairs)!=4:
         raise ValueError("eight player cards required")
     image=load_master_artwork()
+    replace_footer_topic(image, "Daily player analysis")
     draw=ImageDraw.Draw(image)
     draw.rounded_rectangle((35,380,3805,1890),radius=26,fill=(15,12,24),outline=CYAN,width=4)
     draw.text((1920,438),"PLAYERS TO CONSIDER",font=font(94,"condensed"),fill=WHITE,anchor="mm")

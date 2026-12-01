@@ -1,4 +1,4 @@
-"""Manual dry-run data audit for the three retained post families.
+"""Manual dry-run data audit for the four approved post families.
 
 Never imports or invokes an X publisher. The local file lock and state are
 only durable on a persistent filesystem; Actions artifacts are NOT a
@@ -55,6 +55,8 @@ def run():
 
 def locked_run():
     now = datetime.now(timezone.utc)
+    (ROOT / "04_players_to_consider.png").unlink(missing_ok=True)
+    (ROOT / "04_players_to_consider.caption.txt").unlink(missing_ok=True)
     bootstrap, boot_error = fetch_with_backoff(task2.FPL_BOOTSTRAP)
     fixtures, fixture_error = fetch_with_backoff(task2.FPL_FIXTURES)
     report = {"mode": "dry_run_only", "observed_at": now.isoformat(),
