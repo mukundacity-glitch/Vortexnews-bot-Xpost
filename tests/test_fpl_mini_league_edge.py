@@ -126,12 +126,14 @@ class EdgeTests(unittest.TestCase):
                                  "text": json.dumps({"approved": True, "reason": "Exact mark retained"})}],
                 }]}
 
-            with patch.object(edge, "MASTER_ARTWORK", master_path), \\
-                 patch.object(edge, "player_references", return_value=([("player-7.png", b"player")], "Player One (Club)")), \\
-                 patch.object(edge, "openai", return_value={"data": [{
-                     "b64_json": base64.b64encode(generated_bytes).decode("ascii")
-                 }]}), \\
-                 patch.object(edge, "model_response", side_effect=fake_review):
+            with (
+                patch.object(edge, "MASTER_ARTWORK", master_path),
+                patch.object(edge, "player_references", return_value=([("player-7.png", b"player")], "Player One (Club)")),
+                patch.object(edge, "openai", return_value={"data": [{
+                    "b64_json": base64.b64encode(generated_bytes).decode("ascii")
+                }]}),
+                patch.object(edge, "model_response", side_effect=fake_review),
+            ):
                 output = edge.create_graphic(
                     {"checked_at": "2026-09-30T12:00:00+00:00"},
                     self.post,
