@@ -14,7 +14,10 @@ from time import sleep
 
 import task2_price_watch as task2
 from src.press_schedule import event_windows
-from src.press_reports import parse_reports
+from src.press_reports import parse_reports, attach_published_times
+import feedparser
+import re
+from urllib.parse import urlparse
 import requests
 
 ROOT = Path(os.getenv("VORTEX_DRYRUN_DIR", "queue/dryrun"))
@@ -78,7 +81,37 @@ def locked_run():
         except (requests.RequestException, ValueError):
             if attempt < 2:
                 sleep(2 ** attempt)
+    # Public RSS discovery; no fixed article dates or Gameweek URLs.
+    source_errors = []
+    if not evidence:
+        source_errors.append("No validated pre-match report rows")
+    else:
+        try:
+            rss = requests.get(policy["press_schedule_rss"], timeout=15)
+            rss.raise_for_status()
+            entries = feedparser.parse(rss.content).entries
+            active = {int(e["id"]) for e in bootstrap["events"]
+                      if e.get("is_current") or e.get("is_next")}
+            count = 0
+            for entry in entries:
+                title = entry.get("title", "")
+                found = re.search(r"gameweek\s+(\d+)\s+team news", title, re.I)
+                url = entry.get("link", "")
+                if not found or int(found.group(1)) not in active:
+                    continue
+                if urlparse(url).hostname not in ("www.fantasyfootballscout.co.uk",
+                                                   "fantasyfootballscout.co.uk"):
+                    continue
+                if count >= int(policy["max_schedule_articles"]):
+                    break
+                count += 1
+                page = requests.get(url, timeout=15)
+                page.raise_for_status()
+                evidence = attach_published_times(page.text, page.url, evidence, active)
+        except (requests.RequestException, ValueError):
+            source_errors.append("Daily schedule RSS or article unavailable")
     snapshot["press_conferences"] = evidence
+    snapshot["press_source_errors"] = source_errors
     snapshot_id = hashlib.sha256(json.dumps(snapshot, sort_keys=True).encode()).hexdigest()
     atomic_json(ROOT / "snapshot.json", snapshot)
     report["snapshot_id"] = snapshot_id
@@ -93,7 +126,7 @@ def locked_run():
         snapshot_id=snapshot_id, policy=policy, conferences=evidence)
     report["posts"]["press_conference"] = {
         "status": "schedule_preview_only", "windows": windows,
-        "reason": "Reported conference completion only; exact start and verified graphic facts not connected"}
+        "reason": "Reported conference completion and published scheduled starts where matched; confirmed graphic facts not connected"}
     current, upcoming = task2.resolve_gameweeks(bootstrap["events"])
     gameweeks = {int(e["id"]) for e in (current, upcoming) if e}
     normalized, reason = (task2.normalize_solio(solio, observed_at=now.isoformat(),
