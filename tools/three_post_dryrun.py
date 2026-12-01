@@ -1,4 +1,4 @@
-"""Manual dry-run data audit for the three retained post families.
+"""Manual dry-run data audit for the four approved post families.
 
 Never imports or invokes an X publisher. The local file lock and state are
 only durable on a persistent filesystem; Actions artifacts are NOT a
@@ -13,6 +13,8 @@ import os
 from time import sleep
 
 import task2_price_watch as task2
+from src.players_to_consider import transfer_observation, select, morning_candidate, caption as players_caption
+from src.rendering.players_to_consider import render as render_players
 from src.projected_goals import sideline_rows, market_rows, solio_check, injury_context
 from src.projected_schedule import observe, combined_plan, et
 from src.rendering.projected_goals import render as render_projected, caption as projected_caption
@@ -53,6 +55,8 @@ def run():
 
 def locked_run():
     now = datetime.now(timezone.utc)
+    (ROOT / "04_players_to_consider.png").unlink(missing_ok=True)
+    (ROOT / "04_players_to_consider.caption.txt").unlink(missing_ok=True)
     bootstrap, boot_error = fetch_with_backoff(task2.FPL_BOOTSTRAP)
     fixtures, fixture_error = fetch_with_backoff(task2.FPL_FIXTURES)
     report = {"mode": "dry_run_only", "observed_at": now.isoformat(),
@@ -62,7 +66,7 @@ def locked_run():
             or not isinstance(bootstrap.get("elements"), list)
             or not isinstance(bootstrap.get("events"), list)):
         report["posts"] = {kind: {"status": "blocked", "reason": "Missing official FPL data"}
-                           for kind in ("price_change", "press_conference", "projected_goals")}
+                           for kind in ("price_change", "press_conference", "projected_goals", "players_to_consider")}
         atomic_json(ROOT / "schedule.json", report)
         return report
     snapshot = {"observed_at": now.isoformat(), "bootstrap": bootstrap, "fixtures": fixtures}
@@ -177,6 +181,14 @@ def locked_run():
     if projection and projection["cross_check"].get("large_disagreement"):
         errors.append("Solio cross-check disagreement exceeds tolerance")
         projection = None
+    players_cfg = json.loads(Path("config/players_to_consider.json").read_text())
+    players_cfg["weekly_POST_TIME"] = float(os.getenv("weekly_POST_TIME",players_cfg["weekly_POST_TIME"]))
+    pairs = None
+    missing = []
+    transfer_label = ""
+    report["posts"]["players_to_consider"] = {"status":"blocked","reason":"No valid player comparison"}
+    (ROOT / "04_players_to_consider.png").unlink(missing_ok=True)
+    (ROOT / "04_players_to_consider.caption.txt").unlink(missing_ok=True)
     state_path = ROOT / "scheduler.state.json"
     try:
         prior = json.loads(state_path.read_text()) if state_path.exists() else {}
@@ -186,9 +198,26 @@ def locked_run():
                       or not isinstance(prior.get("receipts"),list)):
             raise ValueError("invalid state structure")
         state, observed_changes = observe(prior,fixtures,{str(k):v["now_cost"] for k,v in prices.items()},now,zone)
+        extra = []
+        try:
+            transfer_state, counts, transfer_label = transfer_observation(prior,bootstrap,now,zone)
+            state["players_transfers"] = transfer_state
+            if next_event is not None:
+                pairs, missing = select(bootstrap,fixtures,data_event,counts,players_cfg)
+                candidate, note = morning_candidate(now,parse_time(next_event["deadline_time"]),snapshot_id,policy,players_cfg)
+                # No daily observation baseline means preview only; never claim
+                # gameweek transfer totals are daily moves.
+                if candidate and transfer_state["baseline"] is not None:
+                    extra.append(candidate)
+                report["posts"]["players_to_consider"] = {"status":"preview_only","timing_note":note,
+                    "transfer_basis":transfer_label,"daily_baseline_available":transfer_state["baseline"] is not None,
+                    "pairs":pairs,"missing_positions":missing}
+        except (ValueError,TypeError,KeyError) as exc:
+            pairs = None
+            report["posts"]["players_to_consider"] = {"status":"blocked","reason":str(exc)}
         report["schedule"], report["schedule_reasons"] = combined_plan(
             bootstrap,fixtures,windows,press_plan,state,now=now,snapshot_id=snapshot_id,
-            policy=policy,cfg=projection_cfg,data_event=data_event if projection else None,changes=observed_changes)
+            policy=policy,cfg=projection_cfg,data_event=data_event if projection else None,changes=observed_changes,extra_candidates=extra)
         if projection:
             old_projection = prior.get("projection")
             if (old_projection and old_projection.get("source")==projection["source"]
@@ -212,6 +241,17 @@ def locked_run():
         report["schedule"] = []
         report["schedule_reasons"] = [{"reason":"Invalid scheduler state or input: "+type(exc).__name__}]
         projection = None
+        pairs = None
+    if pairs:
+        try:
+            path = render_players(pairs,missing,bootstrap,data_event,snapshot["observed_at"],zone,transfer_label,ROOT)
+            cap = players_caption(pairs,data_event)
+            (ROOT / "04_players_to_consider.caption.txt").write_text(cap+"\n",encoding="utf-8")
+            report["posts"]["players_to_consider"].update(preview=path,caption=cap)
+        except (ValueError,OSError,RuntimeError) as exc:
+            (ROOT / "04_players_to_consider.png").unlink(missing_ok=True)
+            report["posts"]["players_to_consider"].update(status="blocked_graphic",reason=str(exc))
+            report["schedule"] = [row for row in report["schedule"] if row["post_type"]!="players_to_consider"]
     report["posts"]["projected_goals"] = {"status":"blocked","errors":errors,
          "market_error":market_error,"solio_error":solio_error}
     for old in ROOT.glob("03_projected_goals_clean_sheet_odds_*.png"):

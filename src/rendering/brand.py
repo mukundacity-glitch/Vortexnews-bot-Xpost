@@ -8,9 +8,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PIL import Image, ImageOps
+from PIL import Image, ImageOps, ImageDraw
 
-from .layout import CANVAS
+from .layout import CANVAS, fit_font
 
 # Premium VORTEX palette: deep plum, electric cyan, mint and champagne.
 DEEP_PURPLE = (55, 0, 60)          # #37003C
@@ -41,3 +41,15 @@ def load_master_artwork() -> Image.Image:
             method=Image.Resampling.LANCZOS,
             centering=(0.5, 0.5),
         )
+
+
+def replace_footer_topic(image: Image.Image, topic: str) -> None:
+    """Cover only the topic-specific text in the original master footer.
+    Keep the lion, borders, CTA, and social handles intact.
+    """
+    draw = ImageDraw.Draw(image)
+    draw.rounded_rectangle((216, 1982, 1558, 2081), radius=10, fill=(10, 7, 14))
+    label = "STAY UPDATED: " + topic
+    draw.text((231, 2031), label,
+              font=fit_font(draw, label, 1310, max_size=65, min_size=40, role="condensed"),
+              anchor="lm", fill=WHITE)

@@ -4,7 +4,7 @@ from src.projected_goals import poisson
 from zoneinfo import ZoneInfo
 from PIL import Image, ImageDraw
 from src.press_schedule import parse_time
-from src.rendering.brand import load_master_artwork, CYAN, WHITE, MUTED
+from src.rendering.brand import load_master_artwork, replace_footer_topic, CYAN, WHITE, MUTED
 from src.rendering.layout import CANVAS, font, fit_font, paste_contain
 from src.rendering.assets import resolve_club_logo
 
@@ -66,6 +66,7 @@ def render(result, bootstrap, event, zone, root):
     for start in range(0,len(rows),10):
         group = rows[start:start+10]
         image = load_master_artwork()
+        replace_footer_topic(image, "Projected goals & clean sheets")
         draw = ImageDraw.Draw(image)
         panel = (15,12,24)
         card = (25,21,36)

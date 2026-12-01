@@ -43,13 +43,13 @@ def observe(previous, fixtures, prices, now, zone):
 
 
 def combined_plan(bootstrap, fixtures, press_windows, press_plan, state, *, now,
-                  snapshot_id, policy, cfg, data_event, changes):
+                  snapshot_id, policy, cfg, data_event, changes, extra_candidates=()):
     zone = policy["timezone"]
     gap = timedelta(minutes=policy["minimum_gap_minutes"])
     receipt_rows = state.get("receipts",[])
     receipts = [(r["key"],parse_time(r["delivered_at_et"])) for r in receipt_rows if r.get("confirmed") is True]
     blocks = [r["key"] for r in receipt_rows if r.get("confirmed") is not True]
-    candidates, reasons = [], []
+    candidates, reasons = list(extra_candidates), []
     windows = {w["window_id"]:w for w in press_windows}
     for row in press_plan:
         if row["status"]=="preview_only":
