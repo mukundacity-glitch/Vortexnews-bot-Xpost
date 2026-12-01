@@ -147,3 +147,42 @@ def test_portrait_reference_contract(data, tmp_path):
     with pytest.raises(ValueError, match="stale"):
         render(rows, gw, stamp, tmp_path / "stale.png", now=NOW + MAX_AGE + timedelta(seconds=1))
     assert not (tmp_path / "stale.png").exists()
+
+
+def test_complete_market_does_not_call_solio(data, monkeypatch):
+    from src import projected_goals as model
+    snapshot, teams, path = data
+    monkeypatch.setattr(model, "fetch_market_odds",
+                        lambda: [_market(match, teams) for match in snapshot["fixtures"]])
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("Unnecessary Solio call")
+
+    monkeypatch.setattr(model, "solio_rows", forbidden)
+    assert model.resolve_projection_rows(snapshot, NOW, path)[3] == "The Odds API"
+
+
+def test_market_failure_uses_complete_single_fixture_fallback(data, monkeypatch):
+    from src import projected_goals as model
+    snapshot, teams, path = data
+    snapshot["fixtures"] = snapshot["fixtures"][:1]
+
+    def unavailable():
+        raise RuntimeError("Odds unavailable")
+
+    monkeypatch.setattr(model, "fetch_market_odds", unavailable)
+    monkeypatch.setattr(model, "fetch_solio_reference", lambda gw, **kwargs: {
+        "generated_at": NOW.isoformat(),
+        "text": "## Best attacking fixtures\n| 1 | Club 1 | Club 2 | 1.5 | H |\n"
+                "| 2 | Club 2 | Club 1 | 0.8 | A |\n"
+                "## Best clean sheet odds\n| 1 | Club 1 | Club 2 | H | 45% |\n"
+                "| 2 | Club 2 | Club 1 | A | 22% |",
+    })
+    gw, rows, stamp, source = model.resolve_projection_rows(snapshot, NOW, path)
+    assert source == "Solio Analytics"
+    assert gw == 14
+    active = [row for row in rows if row["opponent"] is not None]
+    assert len(active) == 2
+    assert active[0]["goals"] == 1.5
+    assert active[0]["cs"] == 0.45
+    assert active[0]["score"] is None

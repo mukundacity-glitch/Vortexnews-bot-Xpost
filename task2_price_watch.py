@@ -404,30 +404,30 @@ def run() -> dict:
                 fixture_error or "Official FPL fixtures response is not a non-empty list.",
             ))
         else:
-            solio, solio_error = fetch_json(SOLIO_URL)
-            expected_gws = {
-                int(event["id"]) for event in (current, next_event)
-                if isinstance(event, dict) and str(event.get("id", "")).isdigit()
-            }
-            if not expected_gws:
-                normalized, schema_error = None, "Official FPL event list did not identify a current or upcoming Gameweek."
-            else:
-                normalized, schema_error = normalize_solio(
-                    solio, observed_at=observed_at, expected_gameweeks=expected_gws
-                )
-            if normalized:
-                report["details"]["solio"] = normalized
+            from src.projected_goals import resolve_projection_rows
+            if not bootstrap.get("teams") or not next_event:
                 report["families"].append(status(
-                    "D) Projected Goals, Clean Sheets & FDR",
-                    "DATA VERIFIED — GRAPHIC BLOCKED",
-                    "Timestamped Solio rows passed schema, freshness, range and Gameweek-scope checks. The approved FPLVORTEX projection template and renderer are not connected; values are retained for validation and are not published.",
+                    "D) Projected Goals, Clean Sheets & FDR", "BLOCKED",
+                    "Official team identities or upcoming Gameweek missing.",
                 ))
             else:
-                report["families"].append(status(
-                    "D) Projected Goals, Clean Sheets & FDR",
-                    "NO VERIFIED DATA",
-                    f"Solio fallback unavailable or unrecognised ({solio_error or schema_error}); no configured odds-provider adapter. No goals or clean-sheet figures were invented.",
-                ))
+                try:
+                    analysis = {"bootstrap": bootstrap, "fixtures": fixtures,
+                                "next_gameweek": next_event["id"]}
+                    gw, rows, stamp, source = resolve_projection_rows(
+                        analysis, datetime.now(timezone.utc))
+                    report["details"]["market_projections"] = {
+                        "gameweek": gw, "rows": rows, "timestamp": stamp.isoformat(),
+                        "source": source}
+                    report["families"].append(status(
+                        "D) Projected Goals, Clean Sheets & FDR", "DATA VERIFIED — NOT PUBLISHED",
+                        f"{source}: complete validated projection rows; Solio is fallback only.",
+                    ))
+                except (ValueError, RuntimeError, requests.RequestException, KeyError, OSError, TypeError, StopIteration):
+                    report["families"].append(status(
+                        "D) Projected Goals, Clean Sheets & FDR", "NO VERIFIED DATA",
+                        "No complete fresh projection inputs available; no values invented.",
+                    ))
 
         # Save a new baseline only after a valid bootstrap and intact prior history.
         state["price_snapshot"] = snapshot
