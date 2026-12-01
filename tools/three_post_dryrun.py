@@ -4,15 +4,16 @@ Never imports or invokes an X publisher. The local file lock and state are
 only durable on a persistent filesystem; Actions artifacts are NOT a
 production cross-run ledger. Missing inputs produce blocked statuses.
 """
-from datetime import datetime, timedelta, timezone, time
+from datetime import datetime, timezone, time
 from pathlib import Path
 import fcntl
 import hashlib
 import json
 import os
+from time import sleep
 
 import task2_price_watch as task2
-from src.central_scheduler import Candidate, plan
+from src.central_scheduler import plan
 from src.fpl_deadline import next_fpl_deadline
 
 ROOT = Path(os.getenv("VORTEX_DRYRUN_DIR", "queue/dryrun"))
@@ -24,6 +25,16 @@ def atomic_json(path, value):
     temp.replace(path)
 
 
+def fetch_with_backoff(url, attempts=3):
+    for attempt in range(attempts):
+        data, error = task2.fetch_json(url)
+        if error is None:
+            return data, None
+        if attempt + 1 < attempts:
+            sleep(2 ** attempt)
+    return None, "Source unavailable after bounded retries"
+
+
 def run():
     ROOT.mkdir(parents=True, exist_ok=True)
     with (ROOT / "scheduler.lock").open("a") as lock:
@@ -33,8 +44,8 @@ def run():
 
 def locked_run():
     now = datetime.now(timezone.utc)
-    bootstrap, boot_error = task2.fetch_json(task2.FPL_BOOTSTRAP)
-    fixtures, fixture_error = task2.fetch_json(task2.FPL_FIXTURES)
+    bootstrap, boot_error = fetch_with_backoff(task2.FPL_BOOTSTRAP)
+    fixtures, fixture_error = fetch_with_backoff(task2.FPL_FIXTURES)
     report = {"mode": "dry_run_only", "observed_at": now.isoformat(),
               "publishing_enabled": False, "posts": {}, "schedule": []}
     if (boot_error or fixture_error or not isinstance(bootstrap, dict)
@@ -46,7 +57,7 @@ def locked_run():
         atomic_json(ROOT / "schedule.json", report)
         return report
     snapshot = {"observed_at": now.isoformat(), "bootstrap": bootstrap, "fixtures": fixtures}
-    solio, solio_error = task2.fetch_json(task2.SOLIO_URL)
+    solio, solio_error = fetch_with_backoff(task2.SOLIO_URL)
     snapshot["solio"] = solio
     snapshot_id = hashlib.sha256(json.dumps(snapshot, sort_keys=True).encode()).hexdigest()
     atomic_json(ROOT / "snapshot.json", snapshot)

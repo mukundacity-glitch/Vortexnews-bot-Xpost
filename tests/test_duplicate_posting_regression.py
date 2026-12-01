@@ -17,38 +17,20 @@ import main
 
 # ── 1. The state that records a post was never written ──────────────────
 
-def _persist_step_script() -> str:
-    """Extract the 'Persist state' run: block from the workflow."""
-    text = Path(".github/workflows/bot.yml").read_text()
-    block = text.split("Persist state (dedup, daily count, deferred queue)")[1]
-    block = block.split("run: |", 1)[1]
-    lines = []
-    for line in block.split("\n")[1:]:
-        if line.strip() and not line.startswith("          "):
-            break
-        lines.append(line[10:] if len(line) > 10 else line)
-    return "\n".join(lines)
+def test_dry_run_workflow_cannot_push_state_to_main():
+    workflow = Path(".github/workflows/bot.yml").read_text()
+    assert "contents: read" in workflow
+    assert "persist-credentials: false" in workflow
+    assert "git commit" not in workflow and "git push" not in workflow
 
 
-def test_persist_state_step_is_valid_bash():
-    """The step was truncated mid-`if`, so bash aborted with "unexpected end of
-    file" (exit 2) BEFORE running a single command. The bot posted to X and then
-    never committed data/posted_news.json, so the next run had no memory of the
-    post and published it again. Every run since was red on this step."""
-    script = _persist_step_script()
-    with tempfile.NamedTemporaryFile("w", suffix=".sh", delete=False) as handle:
-        handle.write(script)
-        path = handle.name
-    result = subprocess.run(["bash", "-n", path], capture_output=True, text=True)
-    assert result.returncode == 0, f"persist step is not valid bash: {result.stderr}"
-
-
-def test_persist_step_still_commits_the_dedup_ledger():
-    """Guards the payload, not just the syntax — a step that parses but no longer
-    saves the ledger reproduces the same duplicate posting."""
-    script = _persist_step_script()
-    assert "data/posted_news.json" in script
-    assert "git commit" in script and "git push" in script
+def test_dry_run_workflow_preserves_historical_dedup_ledger():
+    workflow = Path(".github/workflows/bot.yml").read_text()
+    assert 'DRY_RUN: "true"' in workflow
+    assert 'ENABLE_AUTOPOST: "false"' in workflow
+    assert "python -m tools.three_post_dryrun" in workflow
+    assert "python main.py" not in workflow
+    assert Path("data/posted_news.json").is_file()
 
 
 # ── 2. The module could not be imported at all ──────────────────────────

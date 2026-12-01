@@ -16,8 +16,9 @@ def test_press_conferences_are_outside_the_fpl_api_only_event_scope():
 def test_external_press_conference_workflow_is_removed():
     general = Path(".github/workflows/bot.yml").read_text(encoding="utf-8")
     assert not Path(".github/workflows/fpl-deadline-news.yml").exists()
-    assert "name: 01 - Official FPL Availability Bot" in general
-    assert "LIVE_EVENT_SCOPE: injury,suspension" in general
+    assert "name: 01 - FPL VORTEX Three Post Dry Run" in general
+    assert "LIVE_EVENT_SCOPE" not in general
+    assert "python -m tools.three_post_dryrun" in general
     assert "tools/press_collection.py" not in general
     assert "Google News" not in general
 

@@ -28,3 +28,15 @@ jobs:
           pip install -r requirements.txt
       - name: Run full test suite
         run: python -m pytest -q
+      - name: Lint new scheduler code
+        run: |
+          pip install ruff==0.11.13
+          python -m ruff check --select E9,F63,F7,F82,F401 src/central_scheduler.py tools/three_post_dryrun.py tools/press_template_preview.py tests/test_central_scheduler.py
+      - name: Render existing press template with non-publishable fixture
+        run: python -m tools.press_template_preview
+      - name: Upload press template preview
+        uses: actions/upload-artifact@v4
+        with:
+          name: press-template-preview-not-for-publication
+          path: queue/dryrun/02_press_conference_fixture.png
+          if-no-files-found: error

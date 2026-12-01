@@ -26,3 +26,6 @@ Outstanding before merge:
 - Wire valid candidates into the central scheduler and implement event polling.
 - Verify tests and lint; baseline evidence is prior main CI, not a fresh local run.
 - Separately approve any live publishing. Do not merge this draft as production-ready.
+
+## Follow-up
+The initial CI suite returned 504 passed, 4 failed. The four failures asserted obsolete workflow behavior (automatic legacy polling and direct main pushes); assertions are replaced by dry-run safety checks, while other historical regression tests remain. CI now runs targeted lint and generates a clearly marked offline press-template fixture preview using existing artwork. This is not a verified news graphic. Other final graphics remain blocked by missing approved renderers and source data. The dry-run fetcher uses bounded retries.
