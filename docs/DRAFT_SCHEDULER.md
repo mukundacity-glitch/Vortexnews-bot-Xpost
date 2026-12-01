@@ -1,0 +1,16 @@
+# Read-only draft scheduler
+
+This workflow replaces separate automatic press and daily Task 2 schedules. It has no X client or X credentials. Generation is serial and all pre-deadline graphics are prepared as soon as due, without artificially delaying generation by the eventual 20-minute publishing gap.
+
+- Official FPL deadline is authoritative, not a guessed kickoff or fixed ET time.
+- Press: one consolidated official team-news edition at the estimated UK conference-completion window, no later than 2.5 hours before the FPL deadline where Actions runs on time. Complete fresh FPL news coverage can trigger earlier. The API cannot verify conference completion.
+- Projected goals and Players to Consider: immediately prepare the drafts after press; independent retries if press fails. Future publication offsets are 20 and 40 minutes.
+- Availability: one hour after observed official completion, and 28 hours before next FPL deadline, coalescing simultaneous editions.
+- Projected goals after gameweek: four hours after observed official completion. xGI review: five hours after, only with a valid completed-gameweek season snapshot.
+- Prices: daily at 7 PM Eastern, DST-aware, with catch-up at next tick.
+- Official match archive, price observations and successful draft receipts persist in Git. Historical X ledger is not changed.
+- Same GitHub concurrency group as the existing availability monitor prevents overlapping scheduled runners. GitHub scheduling is best effort: delayed or unavailable runners can still miss a deadline, and unavailable source data blocks only the affected report. No X posting is attempted.
+- Expert Consensus requires an authorized actual expert dataset, which official FPL does not contain. No invented expert votes. This is a remaining data blocker.
+- Solio is fallback only for missing market inputs; fallback graphic publication remains blocked until reuse permission and complete fixture-level fields are verified.
+
+The old Task 2 workflow and press preview remain manual diagnostics, not scheduled competing generation routes.

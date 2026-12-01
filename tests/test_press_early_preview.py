@@ -79,6 +79,6 @@ def test_scheduled_release_uses_uk_time_and_deadline(tmp_path):
 def test_evening_deadline_reserves_two_hours():
     from tools.press_early_preview import release_target
     deadline = datetime(2026, 12, 1, 18, 30, tzinfo=timezone.utc)
-    assert release_target({"deadline": deadline}) == deadline - timedelta(hours=2)
+    assert release_target({"deadline": deadline}) == deadline - timedelta(hours=2, minutes=30)
     earlier = datetime(2026, 12, 1, 15, 0, tzinfo=timezone.utc)
-    assert release_target({"deadline": earlier}) == earlier - timedelta(hours=2)
+    assert release_target({"deadline": earlier}) == earlier - timedelta(hours=2, minutes=30)

@@ -35,11 +35,11 @@ def release_target(event):
     """Estimated press-news release, not a confirmed press conference time.
 
     Standard Saturday morning deadline: Friday 16:30 London.
-    Evening deadline: same day, no later than two hours before the FPL lock.
+    Evening deadline: same day, no later than two and a half hours before the FPL lock.
     Reserve time for the two downstream graphics.
     """
     local = event["deadline"].astimezone(UK)
-    cutoff = local - timedelta(hours=2)
+    cutoff = local - timedelta(hours=2, minutes=30)
     day = local.date() if local.hour >= 12 else local.date() - timedelta(days=1)
     predicted = datetime.combine(day, datetime.min.time(), UK).replace(hour=16, minute=30)
     return min(cutoff, predicted)
@@ -79,7 +79,7 @@ def write_draft(result, output_dir, now):
         return
     columns = result["columns"]
     event = {"event_id": result["gameweek"]}
-    count = max((len(column) + ROWS_PER_COLUMN - 1) // ROWS_PER_COLUMN for column in columns)
+    count = max(1, *((len(column) + ROWS_PER_COLUMN - 1) // ROWS_PER_COLUMN for column in columns))
     for page in range(count):
         rows = tuple(column[page*ROWS_PER_COLUMN:(page+1)*ROWS_PER_COLUMN] for column in columns)
         render_press_preview(event, rows, now, output_dir / f"team_news_{page+1:02d}.png",

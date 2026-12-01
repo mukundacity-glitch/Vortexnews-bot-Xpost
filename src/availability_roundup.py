@@ -169,29 +169,6 @@ def build_roundup(snapshot, now, *, history_loader=official_history, portrait_lo
     return {"gameweek": gw, "observed_at": now, "rows": result}
 
 
-def candidate_slot(snapshot, seen, now):
-    """Find a free tick after the previous GW is officially complete."""
-    utc_now = now.astimezone(timezone.utc)
-    if utc_now.minute not in (10, 30, 50):
-        return None
-    event = snapshot["next_gameweek"]
-    events = snapshot["bootstrap"]["events"]
-    previous = next((e for e in events if e["id"] == event-1), None)
-    next_event = next((e for e in events if e["id"] == event), None)
-    if not previous or previous.get("finished") is not True or not next_event:
-        return None
-    matches = [f for f in snapshot["fixtures"] if f.get("event") == event-1]
-    if not matches or any(f.get("finished") is not True for f in matches):
-        return None
-    kickoffs = [_utc(f["kickoff_time"]) for f in snapshot["fixtures"]
-                if f.get("event") == event and f.get("kickoff_time") and not f.get("finished")]
-    if not kickoffs or now >= min(_utc(next_event["deadline_time"]), min(kickoffs)):
-        return None
-    season = min(e["deadline_time"] for e in events)[:10]
-    key = f"availability:{season}:gw{event}:after-gameweek"
-    return key if key not in seen else None
-
-
 def caption(report):
     parts = [f"GW{report['gameweek']} | Injury & Availability"]
     for key, label in (("i", "Injured"), ("s", "Suspended"), ("d", "Doubts"), ("likely", "Likely starters")):

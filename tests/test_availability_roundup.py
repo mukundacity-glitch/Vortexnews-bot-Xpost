@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 
 from PIL import Image
 
-from src.availability_roundup import audit_text, build_roundup, candidate_slot, caption
+from src.availability_roundup import audit_text, build_roundup, caption
 from src.rendering.availability_roundup import render
 
 NOW = datetime(2026, 12, 2, 15, 10, tzinfo=timezone.utc)
@@ -57,11 +57,3 @@ def test_roundup_uses_recent_flags_and_confirmed_minutes(tmp_path):
         assert image.size == (1920, 1080) and image.getpixel((0, 0)) == (255, 255, 255)
 
 
-def test_roundup_slot_requires_fpl_completion_and_stable_unique_key():
-    data = snapshot()
-    key = candidate_slot(data, set(), NOW)
-    assert key and key.endswith(":gw14:after-gameweek")
-    assert candidate_slot(data, {key}, NOW) is None
-    assert candidate_slot(data, set(), NOW + timedelta(minutes=10)) is None
-    next(f for f in data["fixtures"] if f["event"] == 13)["finished"] = False
-    assert candidate_slot(data, set(), NOW) is None
