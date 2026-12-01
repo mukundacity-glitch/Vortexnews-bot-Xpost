@@ -105,7 +105,7 @@ def select(bootstrap,fixtures,event,counts,cfg):
             row={"id":p["id"],"team_id":p["team"],"team":teams[p["team"]]["name"],
                  "name":p["web_name"],"position":POSITIONS[p["element_type"]],
                  "price":price,"xpts":xpts,"form":form,"ownership":ownership,"minutes":mins,
-                 "xgi":xgi,"avg_fdr":avg,"score":score,"available":available(p,cfg),
+                 "xgi":xgi,"avg_fdr":avg,"score":score,"minutes_share":security,"available":available(p,cfg),
                  "status":p["status"],"chance":p.get("chance_of_playing_next_round"),
                  "in":counts[pid][0],"out":counts[pid][1],"fixtures":strip}
             pool.append(row)
@@ -117,18 +117,21 @@ def select(bootstrap,fixtures,event,counts,cfg):
         ins=sorted((p for p in rows if p["available"] and p["in"]>0 and
                     p["fixtures"] and p["fixtures"][0]["event"]==event and p["fixtures"][0]["fixtures"]),
                    key=lambda p:(-p["in"],p["id"]))[:cfg["transfer_pool"]]
-        outs=sorted((p for p in rows if p["out"]>0),key=lambda p:(-p["out"],p["id"]))[:cfg["transfer_pool"]]
+        outs=sorted((p for p in rows if p["out"]>0 and
+                     (p["minutes_share"]>=cfg["minimum_comparison_minutes_share"] or
+                      (not p["available"] and p["ownership"]>=cfg["minimum_unavailable_comparison_ownership"]))),
+                    key=lambda p:(-p["out"],p["id"]))[:cfg["transfer_pool"]]
         pairs=[]
-        for i in ins:
-            for o in outs:
-                if i["id"]==o["id"]:
+        for in_rank,i in enumerate(ins):
+            for out_rank,o in enumerate(outs):
+                if i["id"]==o["id"] or abs(i["price"]-o["price"])>cfg["max_price_gap_m"][pos]:
                     continue
                 edge=i["score"]-o["score"]
                 # Availability alone is not a fabricated points advantage.
                 if edge<cfg["min_score_advantage"] or not (i["xpts"]>o["xpts"] or i["avg_fdr"]<o["avg_fdr"] or not o["available"]):
                     continue
-                pairs.append({"in":i,"out":o,"edge":edge})
-        options[pos]=sorted(pairs,key=lambda p:(-p["edge"],abs(p["in"]["price"]-p["out"]["price"]),-p["in"]["in"],-p["out"]["out"],p["in"]["id"],p["out"]["id"]))
+                pairs.append({"in":i,"out":o,"edge":edge,"transfer_rank":in_rank+out_rank})
+        options[pos]=sorted(pairs,key=lambda p:(p["transfer_rank"],-p["edge"],abs(p["in"]["price"]-p["out"]["price"]),p["in"]["id"],p["out"]["id"]))
     chosen=[]; used=set(); missing=[]
     def add(pair):
         chosen.append(pair)

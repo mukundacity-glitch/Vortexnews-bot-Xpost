@@ -86,3 +86,14 @@ def test_render_eight_cards_missing_assets(tmp_path,monkeypatch):
     with Image.open(path) as image:
         assert image.size==CANVAS
         image.verify()
+
+
+def test_ignore_unused_cheap_comparison_and_prefer_relevant_sold_player():
+    b,f=sample()
+    unused={**b["elements"][1],"id":99,"web_name":"Unused reserve","status":"a",
+            "chance_of_playing_next_round":None,"minutes":0,"now_cost":40,
+            "transfers_out_event":99999}
+    b["elements"].append(unused)
+    _,counts,_=transfer_observation({},b,NOW,POL["timezone"])
+    pairs,_=select(b,f,4,counts,CFG)
+    assert all(p["out"]["id"]!=99 for p in pairs)
