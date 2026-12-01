@@ -45,16 +45,11 @@ def release_target(event):
     return min(cutoff, predicted)
 
 
-def plan(bootstrap, fixtures, now, history_path=MATCH_HISTORY_PATH, *, lead_hours=72, scheduled=False):
+def plan(bootstrap, fixtures, now, history_path=MATCH_HISTORY_PATH, *, lead_hours=72):
     event = select_event(bootstrap, now)
     if event is None or now < event["deadline"] - timedelta(hours=lead_hours):
         return {"state": "outside_pre_deadline_window"}
     target = release_target(event)
-    if scheduled and now < target:
-        return {"state": "collecting_until_release_target", "gameweek": event["event_id"],
-                "release_target": target.isoformat()}
-    if scheduled and now >= event["deadline"] - timedelta(hours=1):
-        return {"state": "too_late_for_full_pre_deadline_sequence", "gameweek": event["event_id"]}
     cutoff = max(event["previous"], event["deadline"] - timedelta(hours=lead_hours))
     columns = press_updates(bootstrap, fixtures, event, now, history_path,
                             since=cutoff, limit=None, include_available=True)
@@ -94,30 +89,21 @@ def write_draft(result, output_dir, now):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output-dir", type=Path, required=True)
-    parser.add_argument("--state-file", type=Path)
-    parser.add_argument("--scheduled", action="store_true")
     args = parser.parse_args()
     bootstrap = fetch_fpl_bootstrap()
     now = datetime.now(timezone.utc)
     event = select_event(bootstrap, now)
-    if event is None or now < event["deadline"] - timedelta(hours=72):
-        result = {"state": "outside_pre_deadline_window"}
+    if event is None:
+        result = {"state": "no_upcoming_gameweek"}
     else:
         fixtures = fetch_fpl_fixtures()
         now = datetime.now(timezone.utc)
-        result = plan(bootstrap, fixtures, now, scheduled=args.scheduled)
-    state = args.state_file
-    if result["state"] == "ready" and state and state.exists():
-        previous = json.loads(state.read_text(encoding="utf-8"))
-        if previous.get("cycle_key") == result["cycle_key"]:
-            result = {"state": "already_generated_this_gameweek", "gameweek": result["gameweek"],
-                      "fingerprint": previous.get("fingerprint")}
+        lead = max(72, (event["deadline"] - now).total_seconds()/3600 + 1)
+        result = plan(bootstrap, fixtures, now, lead_hours=lead)
+        if result["state"] == "no_fresh_team_news":
+            result = {"state": "ready", "gameweek": event["event_id"], "columns": ([], []),
+                      "conference_completion_verified": False, "source": "Official FPL API"}
     write_draft(result, args.output_dir, now)
-    if result["state"] == "ready" and state:
-        state.parent.mkdir(parents=True, exist_ok=True)
-        temporary = state.with_suffix(".tmp")
-        temporary.write_text(json.dumps({"cycle_key": result["cycle_key"], "fingerprint": result["fingerprint"]}), encoding="utf-8")
-        temporary.replace(state)
     print(f"FPL-only early team news: {result['state']}; X posts: 0")
 
 

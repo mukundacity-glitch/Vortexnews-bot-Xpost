@@ -88,7 +88,7 @@ def execute(jobs,state,root,handler,*,clock=now_utc,preview=False):
     return results
 
 
-def handlers(snapshot):
+def handlers(snapshot, *, preview=False):
     markets={}
     def market(gw):
         if gw not in markets:
@@ -107,7 +107,12 @@ def handlers(snapshot):
         chosen=for_event(snapshot,gw)
         current=now_utc()
         if kind=="press":
-            result=press_plan(snapshot["bootstrap"],snapshot["fixtures"],current)
+            # Manual previews can inspect the upcoming GW outside the live collection window.
+            event=select_event(snapshot["bootstrap"],current)
+            if not event or int(event["event_id"])!=gw:
+                raise ValueError("Official deadline advanced during preparation")
+            lead=72 if not preview else max(72, (event["deadline"]-current).total_seconds()/3600+1)
+            result=press_plan(snapshot["bootstrap"],snapshot["fixtures"],current,lead_hours=lead)
             if result["state"]=="no_fresh_team_news":
                 result={"state":"ready","gameweek":str(gw),"columns":([],[]),
                         "conference_completion_verified":False,"source":"Official FPL API"}
@@ -189,7 +194,7 @@ def main():
         update_match_history(snapshot["bootstrap"],snapshot["fixtures"])
         observe(snapshot,state,now)
     jobs=plan(snapshot,state,now,preview=args.preview)
-    results=execute(jobs,state,args.output_dir,handlers(snapshot),preview=args.preview)
+    results=execute(jobs,state,args.output_dir,handlers(snapshot,preview=args.preview),preview=args.preview)
     # Record the two planned release offsets, not any X publication.
     write_json(args.output_dir/"manifest.json",{"observed_at":now.isoformat(),"results":results,
         "x_posts":0,"mode":"read_only_draft","expert_consensus":"blocked: no approved expert dataset",
