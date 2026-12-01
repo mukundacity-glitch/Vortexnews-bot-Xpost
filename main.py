@@ -2430,7 +2430,7 @@ async def build_draft(item, data, fpl):
             image_path = PENDING_DIR / f"{_slug(item)}.png"
             create_verified_card(
                 decision, _VERIFICATION_RUNTIME.sources, image_path,
-                require_fpl_visuals=True,
+                fpl_data=fpl, require_fpl_visuals=True,
             )
             if not image_path.exists() or image_path.stat().st_size < 1000:
                 raise RuntimeError("verified card missing or empty")

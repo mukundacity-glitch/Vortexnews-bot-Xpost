@@ -1,0 +1,120 @@
+name: Breaking availability draft verification
+on:
+  pull_request:
+    paths:
+      - main.py
+      - src/rendering/**
+      - src/verification/**
+      - tests/test_player_card_design.py
+      - .github/workflows/breaking-draft-preview.yml
+permissions:
+  contents: read
+jobs:
+  preview:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore validated V2 verification database
+        id: restore_valid
+        uses: actions/cache/restore@v4
+        with:
+          path: data/verification.sqlite3
+          key: verification-v2-valid-${{ github.repository_id }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            verification-v2-valid-${{ github.repository_id }}-
+
+      - name: Recover last known usable historical database
+        id: restore_history
+        if: steps.restore_valid.outputs.cache-matched-key == ''
+        uses: actions/cache/restore@v4
+        with:
+          path: data/verification.sqlite3
+          key: verification-v2-1270332010-45966730556
+          fail-on-cache-miss: true
+
+      # Keep the current tracked posting ledger untouched. The historical
+      # cache was created with only the SQLite path; cache versions depend on paths.
+
+      - name: Verify recovered database before any processing
+        run: |
+          python3 - <<'PY'
+          import sqlite3
+          from pathlib import Path
+          path = Path("data/verification.sqlite3")
+          if not path.is_file() or path.stat().st_size == 0:
+              raise SystemExit("::error::Verification history is missing. Live processing blocked.")
+          with sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True) as db:
+              if db.execute("PRAGMA quick_check").fetchone() != ("ok",):
+                  raise SystemExit("::error::Verification database integrity check failed.")
+              if db.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone() != ("1",):
+                  raise SystemExit("::error::Unexpected verification schema version.")
+              for table in ("stories", "decisions", "publications"):
+                  print(f"{table}: {db.execute('SELECT COUNT(*) FROM ' + table).fetchone()[0]}")
+          PY
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install -r requirements.txt
+      - name: Generate fresh verified graphics without X publishing
+        id: graphics_preview
+        env:
+          ENABLE_AUTOPOST: 'false'
+          DRY_RUN: 'true'
+          VERIFICATION_V2_LIVE: 'I_ACCEPT_STRICT_V2'
+          VERIFICATION_V2_ALLOW_DB_REBUILD: ''
+          LIVE_EVENT_SCOPE: injury,suspension
+          SAVE_DRAFTS_TO_DISK: 'true'
+          X_AUTH_TOKEN: ''
+          X_CT0_TOKEN: ''
+          X_POST_AUTH_TOKEN: ''
+          X_POST_CT0_TOKEN: ''
+        run: |
+          rm -f data/fpl_cache.json data/last_run_status.json
+          rm -rf fpl_drafts
+          python main.py --draft-only
+
+      - name: Validate fresh graphics and captions
+        if: always() && steps.graphics_preview.outcome == 'success'
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          from PIL import Image
+          from datetime import datetime, timezone
+          status = json.loads(Path("data/last_run_status.json").read_text())
+          if status.get("posted_count") != 0 or status.get("posting_enabled") or status.get("requested_live_posting"):
+              raise SystemExit("::error::Preview unexpectedly requested or enabled publishing.")
+          if status.get("feed_fail_ratio") != 0 or status.get("no_post_reason") == "verification_runtime_unavailable":
+              raise SystemExit("::error::Official FPL data or verification unavailable.")
+          cache = Path("data/fpl_cache.json")
+          if not cache.is_file() or datetime.now(timezone.utc).timestamp() - cache.stat().st_mtime > 2700:
+              raise SystemExit("::error::Fresh official FPL snapshot not found.")
+          cards = sorted(Path("fpl_drafts").rglob("*.png"))
+          for card in cards:
+              with Image.open(card) as image:
+                  if image.format != "PNG" or min(image.size) < 300:
+                      raise SystemExit(f"::error::Invalid graphic: {card}")
+                  image.verify()
+              caption = card.with_suffix(".txt")
+              if not caption.is_file() or not caption.read_text(encoding="utf-8").strip():
+                  raise SystemExit(f"::error::Caption missing: {card}")
+          print(f"Verified fresh graphics: {len(cards)}; drafts: {status.get('draft_count')}; X posts: 0")
+          if len(cards) != status.get("draft_count") or len(cards) != status.get("queue_count"):
+              raise SystemExit("::error::Not all verified candidates produced unique graphics.")
+          if not cards:
+              print('No new eligible stories; no fabricated drafts.')
+          PY
+
+      - name: Upload fresh graphic previews and captions
+        if: always() && steps.graphics_preview.outcome != 'skipped' && steps.graphics_preview.outcome != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fresh-graphics-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            fpl_drafts/**/*
+            data/last_run_status.json
+          if-no-files-found: error
+          retention-days: 14
+

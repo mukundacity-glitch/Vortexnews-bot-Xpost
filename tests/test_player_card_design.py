@@ -79,6 +79,8 @@ def test_player_image_fallback_uses_official_fpl_kit_only(monkeypatch):
     assert image is expected
     assert source == "FPL team kit"
     assert calls == [
+        "https://resources.premierleague.com/premierleague25/photos/players/250x250/12345.png",
+        "https://resources.premierleague.com/premierleague25/photos/players/110x140/12345.png",
         "https://resources.premierleague.com/premierleague/photos/players/250x250/p12345.png",
         "https://fantasy.premierleague.com/dist/img/shirts/standard/shirt_3-220.png",
     ]
@@ -271,3 +273,15 @@ def test_dynamic_rows_never_overlap_or_escape_their_panel():
             not left.overlaps(right)
             for left, right in zip(rows, rows[1:])
         )
+
+
+def test_current_official_portrait_path_is_preferred(monkeypatch):
+    expected = _portrait((30, 90, 180))
+    calls = []
+    def download(url, _cache):
+        calls.append(url)
+        return expected if url.endswith("premierleague25/photos/players/250x250/12345.png") else None
+    monkeypatch.setattr(assets, "_download_image", download)
+    image, source = assets.resolve_player_image("Truth Player", {}, fpl_data=_fpl_data())
+    assert image is expected and source == "FPL API"
+    assert calls == ["https://resources.premierleague.com/premierleague25/photos/players/250x250/12345.png"]
