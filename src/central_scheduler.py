@@ -41,8 +41,11 @@ def plan(candidates, *, now, published=(), blocked_keys=(), gap_minutes=20,
     published is an iterable of (unique window key, actual UTC delivery time).
     blocked_keys includes unresolved/uncertain reservations.
     """
-    if gap_minutes < 20 or opens >= closes:
+    if gap_minutes < 1 or opens >= closes:
         raise ValueError("invalid scheduling policy")
+    candidates = tuple(candidates)
+    if len({c.snapshot_id for c in candidates}) > 1:
+        raise ValueError("candidates must share one snapshot")
     now = aware(now)
     zone = ZoneInfo(timezone_name)
     gap = timedelta(minutes=gap_minutes)

@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone, time
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -50,6 +50,18 @@ def test_after_close_and_invalid():
     now = datetime(2026, 12, 2, 2, tzinfo=timezone.utc)
     assert plan([candidate("price_change", now, now + timedelta(hours=1))], now=now)[0]["status"] == "no_valid_slot"
     with pytest.raises(ValueError):
-        plan([], now=NOW, gap_minutes=19)
+        plan([], now=NOW, gap_minutes=0)
     with pytest.raises(KeyError):
         plan([candidate("injury")], now=NOW)
+
+
+def test_mixed_snapshots_are_rejected():
+    other = Candidate("price_change", "gw12", NOW, NOW + timedelta(hours=1), "other")
+    with pytest.raises(ValueError, match="one snapshot"):
+        plan([candidate("press_conference"), other], now=NOW)
+
+
+def test_configurable_gap():
+    rows = plan([candidate("press_conference"), candidate("price_change")],
+                now=NOW, gap_minutes=30)
+    assert rows[1]["scheduled_at"] == (NOW + timedelta(minutes=30)).isoformat()

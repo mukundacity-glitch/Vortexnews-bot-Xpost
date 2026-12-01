@@ -6,8 +6,6 @@ posted at 19h, 5h, 4h and 2h; "Anthony Patterson ... wrexham from Sunderland" at
 """
 
 import re
-import subprocess
-import tempfile
 from pathlib import Path
 
 import pytest
