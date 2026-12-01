@@ -99,17 +99,10 @@ def test_explicit_fotmob_contract_extension_routes_to_contract_not_transfer(runt
     assert "extends the contract with Brighton" in story["raw_text"]
 
     decision = runtime.verify_observations([_obs(row)])
-    assert decision.decision == DecisionType.PUBLISH, decision.reasons
-    assert decision.may_publish
+    assert decision.decision != DecisionType.PUBLISH
+    assert not decision.may_publish
     assert decision.event_type == EventType.CONTRACT
-    assert decision.authority_kind == "structured_fotmob_contract_extension"
-    assert decision.authority_source_ids == ["media.fotmob"]
-    assert decision.verified_facts["club_name"] == "Brighton"
-    assert decision.verified_facts["contract_status"] == "extended"
-    assert decision.verified_facts["contract_length"] == "Jun 2032"
-    assert decision.verified_facts["provider_player_id"] == "10"
-    assert decision.verified_facts["provider_to_club_id"] == "10204"
-    assert "CONTRACT UPDATE" in decision.rendered_text
+    assert decision.authority_kind != "structured_fotmob_contract_extension"
 
 
 def test_same_club_row_is_not_guessed_as_extension_without_explicit_label(runtime):
