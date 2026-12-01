@@ -10,6 +10,56 @@ import pytest
 from tools import press_publish as press
 
 
+def test_official_press_dry_run_uses_local_artwork_and_archived_fixtures(monkeypatch, tmp_path, capsys):
+    from PIL import Image
+    from src import fpl_feed
+    from src.rendering.press_preview import PANELS
+
+    now = datetime(2026, 12, 1, 20, tzinfo=timezone.utc)
+    history = tmp_path / "history.json"
+    history.write_text(json.dumps({
+        "schema_version": 1,
+        "official_fpl_seasons": {"2026-27": {"matches": {"99": {}}}},
+    }))
+    monkeypatch.setattr(fpl_feed, "MATCH_HISTORY_PATH", history)
+    monkeypatch.setattr(press, "utcnow", lambda: now)
+    teams = [{"id": i, "name": f"Club {i}", "short_name": f"C{i}"} for i in (1, 2, 3)]
+    players = [
+        {"id": i, "team": i, "web_name": name, "status": flag, "news": note,
+         "news_added": now.isoformat(), "chance_of_playing_next_round": chance}
+        for i, (name, flag, note, chance) in enumerate([
+            ("Returning player", "i", "Ankle injury - Expected back 5 Dec", 0),
+            ("Fitness doubt", "d", "Thigh injury - 75% chance of playing", 75),
+            ("Archived fixture player", "s", "Suspended until 5 Dec", 0),
+        ], start=1)
+    ]
+    monkeypatch.setattr(press, "fetch_fpl_bootstrap", lambda: {
+        "teams": teams, "elements": players, "events": [
+            {"id": 1, "deadline_time": "2026-08-21T17:30:00Z"},
+            {"id": 14, "deadline_time": "2026-12-05T11:00:00Z"},
+        ],
+    })
+    monkeypatch.setattr(press, "fetch_fpl_fixtures", lambda: [
+        {"id": 98, "event": 14, "team_h": 1, "team_a": 2, "kickoff_time": "2026-12-05T12:30:00Z"},
+        {"id": 99, "event": 14, "team_h": 3, "team_a": 1, "kickoff_time": "2026-12-05T12:30:00Z"},
+    ])
+    publisher = Mock(side_effect=AssertionError("dry run invoked the publisher"))
+    monkeypatch.setattr(press, "run", publisher)
+
+    assert press.main(["--dry-run", "--output-dir", str(tmp_path)]) == 0
+    publisher.assert_not_called()
+    caption = (tmp_path / "press_conference.txt").read_text()
+    assert "GW14" in caption and "Official FPL API" in caption
+    assert "Returning player" in caption and "Fitness doubt" in caption
+    assert "Archived fixture player" not in caption
+    assert caption.strip() in capsys.readouterr().out
+    assert PANELS[0][2] - PANELS[0][0] == PANELS[1][2] - PANELS[1][0] == 924
+    with Image.open(tmp_path / "press_conference.png") as graphic:
+        assert graphic.size == (1920, 1080)
+        assert graphic.getpixel((25, 300)) == (214, 181, 109)
+        assert graphic.getpixel((973, 300)) == (4, 245, 255)
+
+
 @pytest.mark.parametrize("late", [False, True])
 @pytest.mark.parametrize("result,ledger,dry_run,expected,locked", [
     (True, True, False, 0, True),

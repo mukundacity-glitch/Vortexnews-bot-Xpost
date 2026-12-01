@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Publish exactly one verified PremierLeague.com press roundup per FPL gameweek."""
+"""Build an official FPL press draft or run the existing verified roundup publisher."""
 from __future__ import annotations
 
+import argparse
 import asyncio
 import json
 import os
@@ -24,6 +25,7 @@ from tools.press_deadline_window import (
     FINISH_BEFORE_DEADLINE_MINUTES,
     deadline_window_status,
     fetch_fpl_bootstrap,
+    fetch_fpl_fixtures,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -373,7 +375,52 @@ async def run() -> int:
         runtime.close()
 
 
-def main() -> int:
+def press_dry_run(output_dir: Path) -> int:
+    from src.fpl_feed import MATCH_HISTORY_PATH
+    from src.rendering.press_preview import press_updates, render_press_preview
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+    graphic = output_dir / "press_conference.png"
+    caption_path = output_dir / "press_conference.txt"
+    graphic.unlink(missing_ok=True)
+    caption_path.unlink(missing_ok=True)
+
+    bootstrap = fetch_fpl_bootstrap()
+    fixtures = fetch_fpl_fixtures()
+    now = utcnow()
+    event = _next_event(bootstrap, now)
+    if event is None:
+        raise ValueError("No upcoming official FPL deadline")
+    columns = press_updates(bootstrap, fixtures, event, now, MATCH_HISTORY_PATH)
+    if not any(columns):
+        raise ValueError("No timestamped official FPL team-news updates for this gameweek")
+
+    latest, doubts = (", ".join(row["name"] for row in column[:3]) for column in columns)
+    header = f"GW{event['event_id']} PRESS CONFERENCE | FPL team news"
+    footer = "Source: Official FPL API. #FPL #FPLVortex"
+    lines = [header]
+    if latest:
+        lines.append(f"Availability updates: {latest}")
+    if doubts:
+        lines.append(f"Fitness doubts: {doubts}")
+    caption = "\n".join([*lines, footer])
+    if len(caption) > 280:
+        caption = f"{header}\n{footer}"
+
+    render_press_preview(event, columns, now, graphic)
+    caption_path.write_text(caption + "\n", encoding="utf-8")
+    print(caption)
+    print(f"Graphic: {graphic}")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--dry-run", action="store_true", help="Build the official FPL-only press draft")
+    parser.add_argument("--output-dir", type=Path, default=ROOT / "queue" / "dryrun")
+    args = parser.parse_args(argv)
+    if args.dry_run:
+        return press_dry_run(args.output_dir)
     return asyncio.run(run())
 
 
