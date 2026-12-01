@@ -42,6 +42,9 @@ def _legacy_source_name(runtime: VerificationRuntime, identity: Any) -> str:
 
 def _all_feed_definitions(runtime: VerificationRuntime) -> List[FeedDefinition]:
     feeds = list(runtime.feeds.feeds)
+    # Explicitly disabled discovery must never resolve club RSS feeds.
+    if not runtime.feeds.official_discovery.get("enabled"):
+        return feeds
 
     # Direct club RSS, discovered and cached automatically. This comes first
     # because it is the only first-party route: each feed carries the club's own
