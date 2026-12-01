@@ -235,3 +235,84 @@ def fetch_analysis_snapshot():
         "source": base,
         "fetched_at": datetime.now(timezone.utc).isoformat(),
     }
+
+
+MATCH_HISTORY_PATH = Path(__file__).resolve().parents[1] / "data" / "fpl_match_history.json"
+
+
+def update_match_history(bootstrap, fixtures, path=MATCH_HISTORY_PATH):
+    """Archive final official FPL scores locally, with season-scoped fixture IDs.
+
+    Historical OpenFootball seed data is immutable and never fetched at runtime.
+    A correction from the official FPL API replaces the matching season/fixture
+    record. Incomplete or invalid input must not replace the saved archive.
+    """
+    if not _valid_fpl_payload(bootstrap) or not isinstance(fixtures, list) or len(fixtures) < 300:
+        raise ValueError("Incomplete official season data")
+    teams = {t["id"]: t for t in bootstrap["teams"]}
+    if len(teams) != 20 or len({t["code"] for t in teams.values()}) != 20:
+        raise ValueError("Incomplete or duplicate official team identities")
+    first = [e for e in bootstrap["events"] if e.get("id") == 1]
+    if len(first) != 1:
+        raise ValueError("Missing first gameweek")
+    deadline = datetime.fromisoformat(first[0]["deadline_time"].replace("Z", "+00:00"))
+    if deadline.tzinfo is None:
+        raise ValueError("Missing first gameweek timezone")
+    year = deadline.year if deadline.month >= 7 else deadline.year - 1
+    season = f"{year}-{(year + 1) % 100:02d}"
+    path = Path(path)
+    archive = json.loads(path.read_text(encoding="utf-8"))
+    if (archive.get("schema_version") != 1
+            or not isinstance(archive.get("historical_seasons"), dict)
+            or not isinstance(archive.get("official_fpl_seasons"), dict)):
+        raise ValueError("Invalid match archive; refusing to overwrite")
+    all_ids = set()
+    incoming = {}
+    for f in fixtures:
+        fid = f["id"]
+        if type(fid) is not int or fid in all_ids:
+            raise ValueError("Invalid or duplicate official fixture ID")
+        all_ids.add(fid)
+        h, a = teams[f["team_h"]], teams[f["team_a"]]
+        if h["id"] == a["id"]:
+            raise ValueError("Fixture has identical home and away teams")
+        if f.get("finished") is not True:
+            continue
+        hs, aw = f.get("team_h_score"), f.get("team_a_score")
+        if any(type(n) is not int or n < 0 for n in (hs, aw)):
+            raise ValueError("Finished fixture lacks final score")
+        kickoff = datetime.fromisoformat(f["kickoff_time"].replace("Z", "+00:00"))
+        if kickoff.tzinfo is None:
+            raise ValueError("Missing fixture timezone")
+        incoming[str(fid)] = {
+            "gameweek": f.get("event"), "kickoff_utc": kickoff.astimezone(timezone.utc).isoformat(),
+            "home_code": h["code"], "away_code": a["code"],
+            "home": h["name"], "away": a["name"],
+            "home_goals": hs, "away_goals": aw,
+        }
+    existing = archive["official_fpl_seasons"].get(season, {})
+    if not isinstance(existing, dict) or not isinstance(existing.get("matches", {}), dict):
+        raise ValueError("Invalid archived season")
+    saved = existing.get("matches", {})
+    if not set(saved).issubset(incoming):
+        raise ValueError("Official response omits previously finished fixtures")
+    if season in archive["official_fpl_seasons"] and saved == incoming:
+        return {"season": season, "finished": len(saved), "changed": False}
+    archive["official_fpl_seasons"][season] = {"source": "Official FPL API", "matches": incoming}
+    temp = path.with_suffix(".json.tmp")
+    temp.write_text(json.dumps(archive, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    temp.replace(path)
+    return {"season": season, "finished": len(incoming), "changed": True}
+
+
+def refresh_match_history():
+    """Daily maintenance; no odds credits and no third-party runtime calls."""
+    from urllib.request import Request, urlopen
+
+    def get(endpoint):
+        request = Request("https://fantasy.premierleague.com/api/" + endpoint,
+                          headers={"User-Agent": "FPLVortexBot/2.0"})
+        with urlopen(request, timeout=25) as response:
+            return json.loads(response.read().decode("utf-8"))
+
+    return update_match_history(get("bootstrap-static/"), get("fixtures/"))
