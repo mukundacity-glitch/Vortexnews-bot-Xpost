@@ -1,5 +1,7 @@
 name: Press team-news early preview
 on:
+  schedule:
+    - cron: "*/20 * * * *"
   workflow_dispatch:
   pull_request:
     paths:
@@ -21,12 +23,27 @@ jobs:
         with:
           python-version: '3.11'
       - run: pip install -r requirements.txt
-      - run: python -m pytest -q tests/test_press_early_preview.py tests/test_press_delivery.py
+      - if: github.event_name == 'pull_request'
+        run: python -m pytest -q tests/test_press_early_preview.py tests/test_press_delivery.py
+      - name: Restore last generated fingerprint
+        if: github.event_name != 'pull_request'
+        uses: actions/cache/restore@v4
+        with:
+          path: .cache/press-early/state.json
+          key: press-early-${{ github.repository_id }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            press-early-${{ github.repository_id }}-
       - name: Official FPL early team news (no X credentials or publisher)
         env:
           ENABLE_AUTOPOST: 'false'
           DRY_RUN: 'true'
-        run: python -m tools.press_early_preview --output-dir artifacts/press-early
+        run: python -m tools.press_early_preview --output-dir artifacts/press-early --state-file .cache/press-early/state.json
+      - name: Persist fingerprint after draft generation
+        if: github.event_name != 'pull_request' && hashFiles('artifacts/press-early/team_news.txt') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: .cache/press-early/state.json
+          key: press-early-${{ github.repository_id }}-${{ github.run_id }}-${{ github.run_attempt }}
       - uses: actions/upload-artifact@v4
         with:
           name: press-early-preview

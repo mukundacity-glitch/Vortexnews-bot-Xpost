@@ -40,7 +40,7 @@ def plan(bootstrap, fixtures, now, history_path=MATCH_HISTORY_PATH, *, lead_hour
     signature = [{"id": row["id"], "status": row["status"], "news": row["news"],
                   "chance": row["chance"], "opponents": row["opponents"],
                   "updated": row["updated"].isoformat()} for row in sorted(rows, key=lambda r: r["id"])]
-    fingerprint = hashlib.sha256(json.dumps([event["event_id"], signature],
+    fingerprint = hashlib.sha256(json.dumps([event["event_id"], event["deadline"].isoformat(), signature],
                                              sort_keys=True).encode()).hexdigest()
     return {"state": "ready", "gameweek": event["event_id"], "deadline": event["deadline"],
             "cutoff": cutoff, "columns": columns, "fingerprint": fingerprint,
@@ -69,10 +69,29 @@ def write_draft(result, output_dir, now):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output-dir", type=Path, required=True)
+    parser.add_argument("--state-file", type=Path)
     args = parser.parse_args()
+    bootstrap = fetch_fpl_bootstrap()
     now = datetime.now(timezone.utc)
-    result = plan(fetch_fpl_bootstrap(), fetch_fpl_fixtures(), now)
+    event = select_event(bootstrap, now)
+    if event is None or now < event["deadline"] - timedelta(hours=72):
+        result = {"state": "outside_pre_deadline_window"}
+    else:
+        fixtures = fetch_fpl_fixtures()
+        now = datetime.now(timezone.utc)
+        result = plan(bootstrap, fixtures, now)
+    state = args.state_file
+    if result["state"] == "ready" and state and state.exists():
+        previous = json.loads(state.read_text(encoding="utf-8"))
+        if previous.get("fingerprint") == result["fingerprint"]:
+            result = {"state": "unchanged_team_news", "gameweek": result["gameweek"],
+                      "fingerprint": result["fingerprint"]}
     write_draft(result, args.output_dir, now)
+    if result["state"] == "ready" and state:
+        state.parent.mkdir(parents=True, exist_ok=True)
+        temporary = state.with_suffix(".tmp")
+        temporary.write_text(json.dumps({"fingerprint": result["fingerprint"]}), encoding="utf-8")
+        temporary.replace(state)
     print(f"FPL-only early team news: {result['state']}; X posts: 0")
 
 

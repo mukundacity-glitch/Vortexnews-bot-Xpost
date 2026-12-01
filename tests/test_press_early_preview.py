@@ -53,3 +53,11 @@ def test_no_stale_report_or_report_before_window(tmp_path):
     assert plan(bootstrap, fixtures, now-timedelta(days=3), archive)["state"] == "outside_pre_deadline_window"
     bootstrap["elements"] = bootstrap["elements"][1:2]
     assert plan(bootstrap, fixtures, now, archive)["state"] == "no_fresh_team_news"
+
+
+def test_deadline_included_in_fingerprint(tmp_path):
+    bootstrap, fixtures, now, deadline, archive = example(tmp_path)
+    original = plan(bootstrap, fixtures, now, archive)
+    bootstrap["events"][2]["deadline_time"] = (deadline+timedelta(minutes=15)).isoformat()
+    changed = plan(bootstrap, fixtures, now, archive)
+    assert changed["fingerprint"] != original["fingerprint"]
