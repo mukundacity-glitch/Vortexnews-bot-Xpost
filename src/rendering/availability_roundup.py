@@ -88,7 +88,7 @@ def _panel(image, left, top, width, title, color, rows, row_height, badges, *, l
         label, status_color = STATUS_STYLE[player["status"]]
         chance = player.get("chance_of_playing_next_round")
         if player["status"] == "d":
-            label = f"{chance}% DOUBT" if type(chance) is int and 0 <= chance <= 100 else "DOUBT"
+            label = f"{chance}% PLAY" if type(chance) is int and 0 <= chance <= 100 else "DOUBT"
         draw.rounded_rectangle((left+336, center-18, left+441, center+18), radius=7, fill=status_color)
         _text(draw, (left+388, center), label, 100, 19, fill=WHITE, anchor="mm")
         if likely:
@@ -134,7 +134,7 @@ def render(report, output):
 
     draw.rounded_rectangle((22, 999, 1898, 1059), radius=14, fill=NAVY, outline=GOLD, width=2)
     draw.text((45, 1029), "FPL VORTEX", fill=GOLD, font=_font(24), anchor="lm")
-    draw.text((270, 1029), "Recent updates only · Doubt % = FPL playing chance · Lineups unconfirmed",
+    draw.text((270, 1029), "Recent updates only · Doubts: % chance of playing · Lineups unconfirmed",
               fill=WHITE, font=_font(19), anchor="lm")
     draw.text((1270, 1029), "FDR", fill=WHITE, font=_font(21), anchor="rm")
     for index, (number, label) in enumerate(((2, "1–2 Easy"), (3, "3 Moderate"), (4, "4 Difficult"), (5, "5 Very hard"))):
