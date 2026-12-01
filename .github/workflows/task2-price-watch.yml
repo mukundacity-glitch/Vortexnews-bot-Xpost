@@ -6,7 +6,12 @@ name: "02 - FPLVORTEX Price Watch & Projections"
 on:
   schedule:
     - cron: "0 0 * * *"
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      check_market_odds:
+        description: "Read-only live FPL, odds and Solio input check (uses up to 2 credits)"
+        type: boolean
+        default: false
   pull_request:
     paths:
       - "task2_price_watch.py"
@@ -37,6 +42,7 @@ jobs:
       - name: Run full regression suite
         run: python -m pytest -q
 
+
   task2:
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
@@ -54,6 +60,16 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
+
+      - name: Refresh independent official fixture archive
+        run: python -c "from src.fpl_feed import refresh_match_history; print(refresh_match_history())"
+
+      - name: Check live market data (manual only)
+        if: github.event_name == 'workflow_dispatch' && inputs.check_market_odds
+        env:
+          ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
+        run: |
+          python -c "from src.market_odds import load_market_inputs; d=load_market_inputs(); print('Verified gameweek:', d['snapshot']['next_gameweek'], 'Matched fixtures:', len(d['markets']), 'Solio timestamp:', d['solio']['generated_at'])"
 
       - name: Run Task 2 status and data checks
         id: task2
@@ -73,12 +89,15 @@ jobs:
       - name: Persist official price observation
         if: success()
         run: |
-          if git diff --quiet -- data/task2_state.json; then
+          git add data/fpl_match_history.json
+          if [ -f data/task2_state.json ]; then
+            git add data/task2_state.json
+          fi
+          if git diff --cached --quiet; then
             echo "No state changes."
             exit 0
           fi
           git config user.name "fpl-vortex-task2"
           git config user.email "bot@users.noreply.github.com"
-          git add data/task2_state.json
-          git commit -m "chore(task2): save official FPL price observation [skip ci]"
+          git commit -m "chore(task2): save official FPL price and fixture observations [skip ci]"
           git push

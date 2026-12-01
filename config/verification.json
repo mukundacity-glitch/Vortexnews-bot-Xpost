@@ -13,7 +13,7 @@
       "OFFICIAL",
       "COMPLETED"
     ],
-    "_transfer_policy_note": "TRANSFER keeps separate fail-closed lanes: first-party OFFICIAL/COMPLETED claims render as CONFIRMED; approved tier-one TALKS/NEGOTIATION/BID reports may render as REPORTED from one source, while AGREEMENT/MEDICAL/HERE_WE_GO requires two independent approved publishers; structured FotMob Premier League table rows may render COMPLETED as REPORTED/LISTED within 48 hours. INTEREST/RUMOUR and unstructured third-party completion claims never publish. Source citation appears on the card only.",
+    "_transfer_policy_note": "TRANSFER keeps separate fail-closed lanes: first-party OFFICIAL/COMPLETED claims render as CONFIRMED; approved tier-one TALKS/NEGOTIATION/BID reports may render as REPORTED from one source, while AGREEMENT/MEDICAL/HERE_WE_GO requires two independent approved publishers; structured FotMob authority is disabled. INTEREST/RUMOUR and unstructured third-party completion claims never publish. Source citation appears on the card only.",
     "allow_reported_transfers": true,
     "reported_transfer_single_source_statuses": [
       "TALKS",
@@ -49,8 +49,8 @@
       "MEDICAL"
     ],
     "minimum_elite_medical_publishers": 2,
-    "allow_structured_fotmob_completed_transfers": true,
-    "allow_structured_fotmob_contract_extensions": true
+    "allow_structured_fotmob_completed_transfers": false,
+    "allow_structured_fotmob_contract_extensions": false
   },
   "thresholds": {
     "entity_certainty_min": 0.98,
