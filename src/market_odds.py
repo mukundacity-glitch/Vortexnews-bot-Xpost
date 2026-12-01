@@ -1,7 +1,7 @@
 """Independent market inputs for projections only, never FPL news.
 
 Requires an ODDS_API_KEY (free-tier key is sufficient for h2h and totals).
-Solio Analytics is a reference for projection verification, not FPL facts.
+Solio Analytics is a fallback only when complete fresh market inputs fail.
 """
 from __future__ import annotations
 
@@ -166,7 +166,7 @@ def match_market_fixtures(snapshot, events, *, now=None):
             # timestamps are deprecated and may be absent.
             markets = [m for m in book.get("markets", [])
                        if m.get("last_update") and timedelta(0) <=
-                       now - _utc(m["last_update"]) <= timedelta(hours=4)]
+                       now - _utc(m["last_update"]) <= timedelta(minutes=30)]
             if markets:
                 books.append({**book, "markets": markets})
         h2h = _aggregate_h2h(books, e["home_team"], e["away_team"])
@@ -243,17 +243,19 @@ def check_solio_team_projections(reference, rows, *, goals_tolerance=0.35,
 
 
 def load_market_inputs():
-    """Read-only entry point for the future projection post.
-
-    Get the canonical FPL gameweek/fixtures first, join fresh market quotes
-    against those fixtures, and require a current independent Solio reference.
-    This function does not render, publish, or claim team projections are
-    verified: callers must compare their own calculated rows before posting.
-    """
+    """Read-only check: never query Solio if the market input is usable."""
     from src.fpl_feed import fetch_analysis_snapshot
+    from src.projected_goals import solio_rows
 
     snapshot = fetch_analysis_snapshot()
-    # Check the free reference first so a stale reference never spends odds credits.
-    reference = fetch_solio_reference(snapshot["next_gameweek"])
-    matches = match_market_fixtures(snapshot, fetch_market_odds())
-    return {"snapshot": snapshot, "markets": matches, "solio": reference}
+    try:
+        matches = match_market_fixtures(snapshot, fetch_market_odds())
+    except (RuntimeError, ValueError, requests.RequestException):
+        gw, rows, stamp = solio_rows(snapshot, datetime.now(timezone.utc))
+        if gw != snapshot["next_gameweek"]:
+            raise ValueError("Fallback Gameweek does not match the requested market slate")
+        return {"snapshot": snapshot, "markets": [], "solio": {
+            "gameweek": gw, "generated_at": stamp.isoformat(), "rows": rows,
+        }, "source": "Solio Analytics"}
+    return {"snapshot": snapshot, "markets": matches, "solio": None,
+            "source": "The Odds API"}

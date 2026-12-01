@@ -15,7 +15,7 @@ import requests
 from src.fpl_feed import MATCH_HISTORY_PATH, fetch_analysis_snapshot
 from src.market_odds import (
     _aggregate_h2h, _aggregate_total, _team_key, _utc, fetch_market_odds,
-    fetch_solio_reference, check_solio_team_projections,
+    fetch_solio_reference,
 )
 
 MAX_AGE = timedelta(minutes=30)
@@ -93,7 +93,7 @@ def _fresh_books(event, now):
     return books
 
 
-def market_rows(snapshot, market, now, history_path=MATCH_HISTORY_PATH):
+def eligible_slate(snapshot, now, history_path=MATCH_HISTORY_PATH):
     bootstrap = snapshot["bootstrap"]
     events = bootstrap["events"]
     current = next((e for e in events if e.get("is_current") and not e.get("finished")), None)
@@ -112,7 +112,11 @@ def market_rows(snapshot, market, now, history_path=MATCH_HISTORY_PATH):
     fixtures = [f for f in eligible if f["event"] == gameweek]
     if not fixtures or len({f["id"] for f in fixtures}) != len(fixtures):
         raise ValueError(f"Missing or duplicate official fixtures for GW{gameweek}")
-    teams = {t["id"]: t for t in bootstrap["teams"]}
+    return gameweek, fixtures, {t["id"]: t for t in bootstrap["teams"]}
+
+
+def market_rows(snapshot, market, now, history_path=MATCH_HISTORY_PATH):
+    gameweek, fixtures, teams = eligible_slate(snapshot, now, history_path)
     rows, stamps, used_events = [], [], set()
     for f in fixtures:
         home, away = teams[f["team_h"]], teams[f["team_a"]]
@@ -153,28 +157,64 @@ def market_rows(snapshot, market, now, history_path=MATCH_HISTORY_PATH):
     return gameweek, rows, min(stamps)
 
 
-def solio_status(gameweek, rows, now):
+def solio_rows(snapshot, now, history_path=MATCH_HISTORY_PATH):
+    """Fallback only: accept complete single-fixture team projections.
+
+    Do not split Gameweek totals into double-GW fixture estimates.
+    Exact score probabilities are not supplied by these tables.
+    """
+    gameweek, fixtures, teams = eligible_slate(snapshot, now, history_path)
+    if {f["id"] for f in fixtures} != {
+            f["id"] for f in snapshot["fixtures"] if f.get("event") == gameweek}:
+        raise ValueError("Solio aggregate values cannot identify a partial slate")
+    ids = [team for f in fixtures for team in (f["team_h"], f["team_a"])]
+    if len(ids) != len(set(ids)):
+        raise ValueError("Solio aggregate values cannot identify double-GW fixtures")
+    reference = fetch_solio_reference(gameweek, now=now)
+    stamp = _utc(reference["generated_at"])
+    sections, active = {}, None
+    for line in reference["text"].splitlines():
+        if line.startswith("## "):
+            active = "goals" if "Best attacking fixtures" in line else (
+                "cs" if "Best clean sheet odds" in line else None)
+            if active:
+                if active in sections:
+                    raise ValueError("Duplicate Solio section")
+                sections[active] = {}
+        elif active and line.startswith("|"):
+            parts = [part.strip() for part in line.strip("|").split("|")]
+            if len(parts) != 5 or not parts[0].isdigit():
+                continue
+            key = _team_key(parts[1])
+            value = float(parts[3]) if active == "goals" else float(parts[4].rstrip("%")) / 100
+            if key in sections[active] or not math.isfinite(value) or not (
+                    0 <= value <= (8 if active == "goals" else 1)):
+                raise ValueError("Invalid or duplicate Solio team projection")
+            sections[active][key] = value
+    rows = []
+    for f in fixtures:
+        for team_id, other_id, venue in ((f["team_h"], f["team_a"], "H"),
+                                         (f["team_a"], f["team_h"], "A")):
+            team, opponent = teams[team_id], teams[other_id]
+            key = _team_key(team["name"])
+            if key not in sections.get("goals", {}) or key not in sections.get("cs", {}):
+                raise ValueError("Incomplete Solio fallback coverage")
+            rows.append({"team": team, "opponent": opponent, "venue": venue,
+                         "goals": sections["goals"][key], "cs": sections["cs"][key],
+                         "score": None, "exact": None, "fixture": f["id"]})
+    rows.extend({"team": team, "opponent": None} for team in teams.values() if team["id"] not in ids)
+    return gameweek, rows, stamp
+
+
+def resolve_projection_rows(snapshot, now, history_path=MATCH_HISTORY_PATH):
+    # Reject invalid official fixture data before querying either provider.
+    eligible_slate(snapshot, now, history_path)
     try:
-        reference = fetch_solio_reference(gameweek, now=now)
-    except (requests.RequestException, ValueError) as exc:
-        return f"Solio comparison unavailable: {exc}" if isinstance(exc, ValueError) else "Solio comparison unavailable"
-    # Solio publishes gameweek-level values. They are comparable only when
-    # the slate includes all official fixtures, with doubles aggregated.
-    aggregates = {}
-    for row in rows:
-        if row["opponent"] is None:
-            continue
-        name = row["team"]["name"]
-        data = aggregates.setdefault(name, {"team": name, "projected_goals": 0., "no_clean_sheet": 1.})
-        data["projected_goals"] += row["goals"]
-        data["no_clean_sheet"] *= 1 - row["cs"]
-    comparison = [{**row, "clean_sheet_probability": 1 - row["no_clean_sheet"]}
-                  for row in aggregates.values()]
-    try:
-        check_solio_team_projections(reference, comparison)
-    except ValueError as exc:
-        return f"Solio comparison: {exc}"
-    return f"Solio comparison passed ({reference['generated_at']})"
+        gameweek, rows, stamp = market_rows(snapshot, fetch_market_odds(), now, history_path)
+        return gameweek, rows, stamp, "The Odds API"
+    except (ValueError, RuntimeError, requests.RequestException):
+        gameweek, rows, stamp = solio_rows(snapshot, now, history_path)
+        return gameweek, rows, stamp, "Solio Analytics"
 
 
 def main():
@@ -195,15 +235,10 @@ def main():
             missing.append(str(exc))
     if missing:
         raise SystemExit("\n".join(dict.fromkeys(missing)))
-    market = fetch_market_odds()
-    now = datetime.now(timezone.utc)
-    gameweek, rows, stamp = market_rows(snapshot, market, now)
-    partial = any(
-        fixture.get("event") == gameweek and fixture.get("kickoff_time")
-        and (fixture.get("started") or fixture.get("finished") or _utc(fixture["kickoff_time"]) <= now)
-        for fixture in snapshot["fixtures"]
-    )
-    print("Solio comparison skipped for a partial slate" if partial else solio_status(gameweek, rows, now))
+    gameweek, rows, stamp, source = resolve_projection_rows(snapshot, datetime.now(timezone.utc))
+    # Fallback is for internal use until reuse rights are verified.
+    if source == "Solio Analytics":
+        raise SystemExit("Solio fallback data available internally; public graphic withheld pending reuse permission")
     render(rows, gameweek, stamp, args.output, badge_loader=lambda team: badges[team["id"]])
     print(caption(rows, gameweek, stamp))
     print(f"Graphic: {args.output}")

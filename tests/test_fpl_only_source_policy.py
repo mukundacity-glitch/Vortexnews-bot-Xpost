@@ -308,7 +308,7 @@ def test_local_match_history_is_idempotent_and_preserves_historical_seed(tmp_pat
     assert path.read_bytes() == saved
 
 
-def test_market_input_loader_joins_official_fixtures_and_requires_solio(monkeypatch):
+def test_market_input_loader_joins_official_fixtures_without_solio(monkeypatch):
     from datetime import datetime, timedelta, timezone
     import pytest
     from src import fpl_feed, market_odds
@@ -335,22 +335,24 @@ def test_market_input_loader_joins_official_fixtures_and_requires_solio(monkeypa
                 {"name": "Under", "point": 2.5, "price": 2.0}]},
         ]}],
     }]
-    class Response:
-        text = f"# FPL Gameweek 14 Projections & Best Picks\n- Generated: {stamp}\n"
-        def raise_for_status(self):
-            pass
+    from src import projected_goals
 
     monkeypatch.setattr(fpl_feed, "fetch_analysis_snapshot", lambda: snapshot)
     monkeypatch.setattr(market_odds, "fetch_market_odds", lambda: quotes)
-    monkeypatch.setattr(market_odds.requests, "get", lambda *a, **kw: Response())
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("Solio was requested despite complete Odds API data")
+
+    monkeypatch.setattr(projected_goals, "solio_rows", forbidden)
     result = market_odds.load_market_inputs()
     assert result["markets"][0]["fixture_id"] == 123
     assert result["markets"][0]["over_probability"] == 0.5
-    assert result["solio"]["gameweek"] == 14
+    assert result["solio"] is None
+    assert result["source"] == "The Odds API"
     quotes[0]["away_team"] = "Chelsea"
-    with pytest.raises(ValueError, match="missing, ambiguous"):
-        market_odds.load_market_inputs()
-    quotes[0]["away_team"] = "Coventry City"
-    Response.text = f"# FPL Gameweek 13 Projections & Best Picks\n- Generated: {stamp}\n"
-    with pytest.raises(ValueError, match="mismatched"):
-        market_odds.load_market_inputs()
+    monkeypatch.setattr(projected_goals, "solio_rows",
+                        lambda *args: (14, [{"goals": 1.5}], now))
+    result = market_odds.load_market_inputs()
+    assert result["markets"] == []
+    assert result["source"] == "Solio Analytics"
+    assert result["solio"]["gameweek"] == 14
