@@ -294,30 +294,27 @@ def select(snapshot, history, projections, verified_markets, now, archive_path=M
     return gw, tier_candidates(pool)
 
 
-def tier_candidates(pool, maximum_per_tier=4):
-    """Rank distinct eligible players; no forced punts or unverified recommendations.
-
-    Reserve at least one candidate for each tier when coverage permits. A punt
-    must be at most 10% owned. Tiers use relative model ranking, not guarantees.
-    """
+def tier_candidates(pool):
+    """Choose one distinct verified player per tier or withhold the draft."""
     remaining = {row["id"]: row for row in pool}
-    quota = min(maximum_per_tier, max(1, len(remaining)//len(CATEGORIES)))
-    selected = {}
-    # Reserve low ownership candidates before other tiers can consume them.
-    def take(index, eligible, key, limit=quota):
-        rows = sorted((r for r in remaining.values() if eligible(r)),
-                      key=lambda r: (-key(r), r["id"]))[:limit]
-        selected[index] = rows
-        for row in rows:
-            remaining.pop(row["id"])
-    # Take strong overall picks first but preserve a differential if possible.
-    take(0, lambda r: True, lambda r: r["rank"])
-    take(1, lambda r: True, lambda r: r["rank"])
-    take(4, lambda r: r["ownership"] <= 10, lambda r: r["rank"])
-    take(2, lambda r: True, lambda r: r["xpts5"])
-    take(3, lambda r: True, lambda r: r["xpts1"]/r["price"])
-    return [{**row, "category": category, "tag": TIER_TAGS[i]}
-            for i, category in enumerate(CATEGORIES) for row in selected[i]]
+    if len(remaining) < len(CATEGORIES):
+        raise ValueError("Five distinct verified players are required")
+    punts = [row for row in remaining.values() if row["ownership"] <= 10]
+    if not punts:
+        raise ValueError("Five verified tiers require a punt with at most 10% ownership")
+
+    def take(options, score):
+        row = min(options, key=lambda player: (-score(player), player["id"]))
+        remaining.pop(row["id"])
+        return row
+
+    punt = take(punts, lambda row: row["rank"])
+    must_have = take(remaining.values(), lambda row: row["rank"])
+    strong_buy = take(remaining.values(), lambda row: row["rank"])
+    smart_pick = take(remaining.values(), lambda row: row["xpts5"])
+    value = take(remaining.values(), lambda row: row["xpts1"] / row["price"])
+    return [{**row, "category": category, "tag": tag}
+            for row, category, tag in zip((must_have, strong_buy, smart_pick, value, punt), CATEGORIES, TIER_TAGS)]
 
 
 def fetch_history(player_id):

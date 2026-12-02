@@ -24,7 +24,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   verify-five-picks-odds:
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feature/five-fpl-picks-69'
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'feature/five-fpl-picks-69' || github.head_ref == 'fix/exactly-five-fpl-picks')
     runs-on: ubuntu-latest
     permissions:
       contents: read
