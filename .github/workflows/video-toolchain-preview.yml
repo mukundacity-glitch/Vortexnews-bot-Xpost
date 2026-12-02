@@ -3,6 +3,10 @@ name: Video toolchain preview
 on:
   workflow_dispatch:
     inputs:
+      upload_to_postiz:
+        description: Upload generated clips to Postiz media library (no social posts)
+        default: false
+        type: boolean
       source_url:
         description: HTTPS URL of a video you own or have permission to download
         required: true
@@ -51,7 +55,7 @@ jobs:
           test -s video-work/source.mp4
       - name: Generate clips
         run: .venv-clips/bin/python tools/video_toolchain_preview.py video-work/source.mp4 video-work/clips
-      - name: Save private-to-repository-access preview artifact
+      - name: Save preview artifact (public repository; non-confidential media only)
         uses: actions/upload-artifact@v4
         with:
           name: video-clip-preview
@@ -86,4 +90,56 @@ jobs:
           if not isinstance(result, list):
               raise SystemExit("Unexpected integrations response; check API base.")
           print(f"Postiz connected; {len(result)} integration(s) found. No posts created.")
+          PY
+  upload:
+    if: inputs.rights_confirmed && inputs.upload_to_postiz
+    needs: clips
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: video-clip-preview
+          path: clips
+      - name: Upload clips to Postiz media library only
+        env:
+          POSTIZ_API_KEY: ${{ secrets.POSTIZ_API_KEY }}
+          POSTIZ_API_BASE: ${{ vars.POSTIZ_API_BASE }}
+        run: |
+          python - <<'PY'
+          import json, os, pathlib, re, subprocess, urllib.parse
+          key = os.environ.get("POSTIZ_API_KEY", "")
+          if not key or "\r" in key or "\n" in key:
+              raise SystemExit("Configure a valid POSTIZ_API_KEY repository secret.")
+          base = (os.environ.get("POSTIZ_API_BASE") or "https://api.postiz.com/public/v1").rstrip("/")
+          url = urllib.parse.urlsplit(base)
+          if url.scheme != "https" or not url.hostname or url.username or url.password or url.query or url.fragment:
+              raise SystemExit("POSTIZ_API_BASE must be a trusted HTTPS public API base.")
+          root = pathlib.Path("clips")
+          manifest = json.loads((root / "manifest.json").read_text())
+          files = manifest["clips"]
+          if manifest.get("status") != "preview_only" or not 1 <= len(files) <= 5:
+              raise SystemExit("Invalid clip manifest.")
+          names = [item["file"] for item in files]
+          if len(set(names)) != len(names):
+              raise SystemExit("Duplicate clip names.")
+          for name in names:
+              path = root / name
+              if not re.fullmatch(r"clip-0[1-5]\.mp4", name) or path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size <= 100 * 1024 * 1024:
+                  raise SystemExit("Invalid clip or clip exceeds 100 MiB upload limit.")
+          for name in names:
+              response = subprocess.run([
+                  "curl", "--disable", "--silent", "--show-error", "--fail",
+                  "--proto", "=https", "--connect-timeout", "15", "--max-time", "120",
+                  "--header", "Authorization: " + key,
+                  "--form", f"file=@{root / name};type=video/mp4",
+                  base + "/upload",
+              ], capture_output=True, text=True)
+              if response.returncode:
+                  raise SystemExit(f"Upload failed for {name}; check Postiz before retrying.")
+              result = json.loads(response.stdout)
+              if not isinstance(result, dict) or not result.get("id") or not result.get("path"):
+                  raise SystemExit(f"Unexpected upload response for {name}; check Postiz before retrying.")
+              print(f"Uploaded {name} to Postiz media library.")
+          print("No social posts were created or scheduled.")
           PY
