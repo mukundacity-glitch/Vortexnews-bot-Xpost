@@ -1,0 +1,89 @@
+name: Video toolchain preview
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_url:
+        description: HTTPS URL of a video you own or have permission to download
+        required: true
+        type: string
+      rights_confirmed:
+        description: I have permission to download, edit and reuse this video
+        required: true
+        default: false
+        type: boolean
+      check_postiz:
+        description: Check Postiz account connection (read-only, no posting)
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  clips:
+    if: inputs.rights_confirmed
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install media dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg libmagic1
+          python -m venv .venv-download
+          .venv-download/bin/pip install yt-dlp
+          python -m venv .venv-clips
+          .venv-clips/bin/pip install 'clipsai==0.2.1' 'whisperx @ git+https://github.com/m-bain/whisperx.git'
+          .venv-clips/bin/pip check
+      - name: Download authorized source
+        env:
+          SOURCE_URL: ${{ inputs.source_url }}
+        run: |
+          python -c 'import os, urllib.parse; u=urllib.parse.urlsplit(os.environ["SOURCE_URL"]); assert u.scheme=="https" and u.hostname and not u.username and not u.password, "Provide an HTTPS video URL without credentials"'
+          mkdir -p video-work
+          .venv-download/bin/python -m yt_dlp --ignore-config --no-playlist --max-filesize 500M --match-filter 'duration <= 3600' -f 'bv*[height<=720]+ba/b[height<=720]' --merge-output-format mp4 --remux-video mp4 -o 'video-work/source.%(ext)s' -- "$SOURCE_URL"
+          test -s video-work/source.mp4
+      - name: Generate clips
+        run: .venv-clips/bin/python tools/video_toolchain_preview.py video-work/source.mp4 video-work/clips
+      - name: Save private-to-repository-access preview artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: video-clip-preview
+          path: video-work/clips/
+          if-no-files-found: error
+          retention-days: 3
+  postiz:
+    if: inputs.rights_confirmed && inputs.check_postiz
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify Postiz API connectivity without publishing
+        env:
+          POSTIZ_API_KEY: ${{ secrets.POSTIZ_API_KEY }}
+          POSTIZ_API_BASE: ${{ vars.POSTIZ_API_BASE }}
+        run: |
+          python - <<'PY'
+          import json, os, urllib.request, urllib.parse
+          key = os.environ.get("POSTIZ_API_KEY")
+          if not key:
+              raise SystemExit("Configure the POSTIZ_API_KEY repository secret first.")
+          base = (os.environ.get("POSTIZ_API_BASE") or "https://api.postiz.com/public/v1").rstrip("/")
+          url = urllib.parse.urlsplit(base)
+          if url.scheme != "https" or not url.hostname or url.username or url.password or url.query or url.fragment:
+              raise SystemExit("POSTIZ_API_BASE must be a trusted HTTPS public API base.")
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+          request = urllib.request.Request(base + "/integrations", headers={"Authorization": key, "Accept": "application/json"})
+          with urllib.request.build_opener(NoRedirect).open(request, timeout=20) as response:
+              result = json.load(response)
+          if not isinstance(result, list):
+              raise SystemExit("Unexpected integrations response; check API base.")
+          print(f"Postiz connected; {len(result)} integration(s) found. No posts created.")
+          PY
