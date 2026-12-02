@@ -1,0 +1,60 @@
+name: One-time cleanup of fully merged branches
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/cleanup-merged-branches-once.yml'
+permissions:
+  contents: write
+  pull-requests: read
+concurrency:
+  group: merged-branch-cleanup-once
+  cancel-in-progress: false
+jobs:
+  cleanup:
+    if: github.repository == 'mukundacity-glitch/Vortexnews-bot-Xpost' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Delete only unchanged, unreferenced branches with no commits ahead of main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          while read -r branch expected; do
+            test -n "$branch" && test -n "$expected"
+            ref="refs/heads/$branch"
+            # Fixed allowlist; exclude main, backups, repair branches and active work.
+            case "$branch" in
+              main|backup/*|repair/*|feat/authenticated-manager-plan-preview|feat/official-top100-transfer-evidence) exit 1 ;;
+            esac
+            live=$(git ls-remote --heads origin "$ref")
+            if [[ -z "$live" ]]; then echo "Already absent: $branch"; continue; fi
+            actual=$(printf '%s\n' "$live" | cut -f1)
+            if [[ "$actual" != "$expected" ]]; then echo "Preserved moved branch: $branch"; continue; fi
+            ahead=$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$expected" --jq '.ahead_by')
+            open=$(gh api -X GET "repos/$GITHUB_REPOSITORY/pulls" -f state=open -f "head=$GITHUB_REPOSITORY_OWNER:$branch" --jq 'length')
+            if [[ "$ahead" != 0 || "$open" != 0 ]]; then echo "Preserved active or unique work: $branch"; continue; fi
+            # Do not delete branch names still used in tracked main files, including workflows.
+            set +e
+            git grep -F -q -- "$branch" -- . ':!.github/workflows/cleanup-merged-branches-once.yml'
+            grep_status=$?
+            set -e
+            if [[ "$grep_status" == 0 ]]; then echo "Preserved referenced branch: $branch"; continue; fi
+            if [[ "$grep_status" != 1 ]]; then exit "$grep_status"; fi
+            # Explicit SHA lease prevents deletion if somebody pushed to this branch meanwhile.
+            git push --force-with-lease="$ref:$expected" origin ":$ref"
+            test -z "$(git ls-remote --heads origin "$ref")"
+            echo "Verified deleted: $branch"
+          done <<'BRANCHES'
+          claude/duplicate-false-news-fix-1pzgji 9c0a0df3a2a3b73442b49f56dc51af6684e9ede2
+          claude/news-pipeline-validation-j383vv c2edaa58e04070875c462d27d97f522ed133b3e1
+          verification-engine-v2 4974ed6e75bf2aec99aabb9f267f090ce2e635e7
+          feat/fotmob-contract-extensions bc901d7dabe90b50a28847ee58ab510102f9d844
+          tmp/fotmob-contract-patch bc901d7dabe90b50a28847ee58ab510102f9d844
+          feature/fpl-multi-story-roundup-graphics 6041a9d29c41bd4e9a00a11ae5facaec3a530e0f
+          BRANCHES
