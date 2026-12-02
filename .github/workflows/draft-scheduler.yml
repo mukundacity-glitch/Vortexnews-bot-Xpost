@@ -6,6 +6,11 @@ on:
     - cron: '30 0,23 * * *'
     - cron: '30 15,16 * * *'
   workflow_dispatch:
+    inputs:
+      full_preview:
+        description: "Render every enabled draft from official data"
+        type: boolean
+        default: false
   pull_request:
     paths:
       - 'src/central_scheduler.py'
@@ -34,6 +39,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   drafts:
+    if: github.event_name != 'workflow_dispatch' || !inputs.full_preview
     runs-on: ubuntu-latest
     timeout-minutes: 18
     steps:
@@ -257,4 +263,77 @@ jobs:
         with:
           name: wildcard-fixtures-preview
           path: artifacts/wildcard-fixtures/
+          if-no-files-found: error
+
+  all-draft-preview:
+    if: (github.event_name == 'pull_request' && github.head_ref == 'chore/integrated-draft-verification' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'workflow_dispatch' && inputs.full_preview)
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: mukundacity-glitch/Telegram-Bot
+          ref: f5a3223b5326c5af9e98c1846169c8b61fea2e52
+          path: .telegram-source
+          persist-credentials: false
+          sparse-checkout: |
+            vortex
+            assets
+            requirements.txt
+      - uses: actions/checkout@v4
+        with:
+          repository: mukundacity-glitch/FPL-VORTEX-YOUTUBE-POST
+          ref: ecb350834cabb593ef134288659590aec6837160
+          path: .wc-fh-source
+          persist-credentials: false
+          sparse-checkout: |
+            day3
+            vortex
+            wc_fh
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements.txt -r .telegram-source/requirements.txt
+      - name: Verify all implemented drafts from official data
+        env:
+          PYTHONPATH: ${{ github.workspace }}/.telegram-source
+          WC_FH_SOURCE: ${{ github.workspace }}/.wc-fh-source
+          FPL_MANAGER_ID: ${{ vars.FPL_MANAGER_ID || '145784' }}
+          FPL_TELEGRAM_HANDLE: '@FPLVortexDailyBot'
+          FPL_DISCORD_HANDLE: '@fplvortex'
+          FPL_YOUTUBE_HANDLE: '@FPLVORTEX'
+          FPL_X_HANDLE: '@FPLVORTEXM'
+          ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
+          DRY_RUN: 'true'
+          ENABLE_AUTOPOST: 'false'
+        run: python -m tools.draft_scheduler --preview-all --output-dir artifacts/all-drafts
+      - name: Verify captions and the release manifest
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          root = Path("artifacts/all-drafts")
+          report = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+          expected = {"press", "projected_pre", "players", "availability_after", "availability_28h",
+                      "projected_after", "wildcard", "radar", "six_differentials", "price"}
+          assert expected <= {row["kind"] for row in report["results"]}
+          assert report["x_posts"] == 0
+          assert report["mode"] == "read_only_draft"
+          for path in root.rglob("*.txt"):
+              if path.name.endswith(".audit.txt"):
+                  continue
+              caption = path.read_text(encoding="utf-8").strip()
+              # Conservative bound for captions without links. Non-ASCII codepoints count as two.
+              assert caption and sum(1 if ch.isascii() else 2 for ch in caption) <= 280, path
+          print("Verified enabled draft paths, caption lengths, and zero X posts")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: integrated-draft-preview
+          path: artifacts/all-drafts/
           if-no-files-found: error

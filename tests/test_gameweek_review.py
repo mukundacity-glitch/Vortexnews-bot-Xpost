@@ -78,3 +78,16 @@ def test_review_reconciles_finalized_entry_results_and_lineup():
     responses["entry/123/event/13/picks/"]["entry_history"]["overall_rank"] = 999
     with pytest.raises(ValueError, match="lineup disagree"):
         build(data, 13, 123, fetch=responses.__getitem__)
+
+
+def test_full_preview_uses_the_latest_finalized_review_and_all_enabled_drafts():
+    from tools.draft_scheduler import integrated_preview_jobs
+
+    data = snapshot()
+    data["next_gameweek"] = 14
+    rows = integrated_preview_jobs(data, NOW)
+    assert {row["kind"] for row in rows} == {
+        "press", "projected_pre", "players", "availability_after", "availability_28h",
+        "projected_after", "wildcard", "radar", "six_differentials", "price", "manager_review",
+    }
+    assert next(row for row in rows if row["kind"] == "manager_review")["gameweek"] == 13

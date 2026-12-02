@@ -1,6 +1,6 @@
 # FPL VORTEX graphic identity
 
-All static broadcast graphics use the owner-supplied purple master artwork:
+All static broadcast graphics use the owner-supplied green-and-gold landscape master artwork:
 
 `assets/branding/file_00000000086c81f9a74e655be7455c0c.png`
 
@@ -22,7 +22,7 @@ for explicitly requested vertical formats.
 | Soft white | `#F8F6FA` | Primary typography |
 | Muted lavender | `#BEB8C7` | Supporting typography |
 
-Category accents remain semantic, but the deep-purple master artwork, typography
+Category accents remain semantic, but the approved master artwork, typography
 and restrained cyan/mint/champagne accents keep the whole graphics system
 visually coherent. Use the shared constants in `src/rendering/brand.py`;
 do not introduce one-off neon palettes in individual renderers.

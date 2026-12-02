@@ -15,7 +15,7 @@ import sys
 from PIL import Image
 from src.central_scheduler import ET, check_state, new_state, observe, plan
 from src.draft_release import DAILY_LIMIT, MIN_GAP, PRESS_OFFSETS, fingerprint, reserve
-from src.fpl_feed import fetch_analysis_snapshot, update_match_history, MATCH_HISTORY_PATH
+from src.fpl_feed import fetch_analysis_snapshot, finalized_gameweek, update_match_history, MATCH_HISTORY_PATH
 from src.market_odds import _utc
 from tools.press_early_preview import select_event, plan as press_plan, write_draft
 
@@ -256,40 +256,64 @@ def handlers(snapshot, *, preview=False, state=None):
     return run
 
 
+def integrated_preview_jobs(snapshot, now):
+    """Exercise each enabled content path on official data without reserving production slots."""
+    jobs = plan(snapshot, new_state(), now, preview=True)
+    gameweek = snapshot["next_gameweek"]
+    latest_settled = max((event["id"] for event in snapshot["bootstrap"]["events"]
+                          if finalized_gameweek(event, [match for match in snapshot["fixtures"]
+                                                       if match.get("event") == event["id"]])), default=None)
+    previews = [(kind, gameweek) for kind in (
+        "availability_after", "availability_28h", "projected_after",
+        "wildcard", "radar", "six_differentials", "price",
+    )]
+    if latest_settled is not None:
+        previews.append(("manager_review", latest_settled))
+    elif gameweek > 5:
+        raise ValueError("The integrated preview requires a finalized gameweek for the personal review")
+    for kind, gw in previews:
+        jobs.append({"kind": kind, "key": f"preview:gw{gw}:{kind}", "gameweek": gw,
+                     "target": now.isoformat(), "cutoff": None})
+    return jobs
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output-dir",type=Path,required=True)
     parser.add_argument("--state",type=Path,default=STATE_PATH)
-    parser.add_argument("--preview",action="store_true")
+    preview_mode = parser.add_mutually_exclusive_group()
+    preview_mode.add_argument("--preview", action="store_true")
+    preview_mode.add_argument("--preview-all", action="store_true", help="Exercise every enabled draft path")
     fixed_slot = parser.add_mutually_exclusive_group()
     fixed_slot.add_argument("--price-only", action="store_true", help="Run the dedicated price slot")
     fixed_slot.add_argument("--radar-only", action="store_true", help="Run the dedicated Radar slot")
     args=parser.parse_args()
-    state=new_state() if args.preview else load_state(args.state)
+    preview = args.preview or args.preview_all
+    state=new_state() if preview else load_state(args.state)
     snapshot=fetch_analysis_snapshot()
     now=now_utc()
-    if not args.preview:
+    if not preview:
         update_match_history(snapshot["bootstrap"],snapshot["fixtures"])
         observe(snapshot,state,now)
         expire_pending(state, now)
-    jobs=plan(snapshot,state,now,preview=args.preview)
+    jobs = integrated_preview_jobs(snapshot, now) if args.preview_all else plan(snapshot, state, now, preview=preview)
     if args.price_only or args.radar_only:
         kind = "price" if args.price_only else "radar"
         jobs = [job for job in jobs if job["kind"] == kind]
-    results=execute(jobs,state,args.output_dir,handlers(snapshot,preview=args.preview,state=state),preview=args.preview)
+    results=execute(jobs,state,args.output_dir,handlers(snapshot,preview=preview,state=state),preview=preview)
     # Record the two planned release offsets, not any X publication.
     write_json(args.output_dir/"manifest.json",{"observed_at":now.isoformat(),"results":results,
         "x_posts":0,"mode":"read_only_draft","release_policy":{
             "timezone":str(ET),"daily_limit":DAILY_LIMIT,"minimum_gap_minutes":MIN_GAP // timedelta(minutes=1)},
         "expert_consensus":"blocked: no approved expert dataset",
         "future_release_offsets_minutes":PRESS_OFFSETS})
-    if not args.preview:
+    if not preview:
         write_json(args.state,state)
     failed=[r for r in results if r["status"] not in {"generated","coalesced","unchanged","baseline_recorded"}]
     print(f"Draft jobs: {len(results)}; incomplete: {len(failed)}; X posts: 0")
     # Scheduled failures leave successful draft artifacts/ledger available for
     # upload; retry unfinished jobs on the next tick. PR previews must pass.
-    if args.preview and (failed or not results):
+    if preview and (failed or not results):
         raise SystemExit("Integrated preview incomplete")
 
 
