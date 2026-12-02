@@ -91,3 +91,31 @@ def test_xgi_review_completed_snapshot_and_chart(tmp_path,monkeypatch):
     assert "FPL" in caption(data)
     snapshot["fixtures"][1]["started"]=True
     assert completed_event(bootstrap,snapshot["fixtures"]) is None
+
+
+def test_only_one_price_slot_at_1930_eastern_in_summer_and_winter():
+    for slot in (datetime(2026, 9, 4, 23, 30, tzinfo=timezone.utc),
+                 datetime(2026, 12, 5, 0, 30, tzinfo=timezone.utc)):
+        state = new_state()
+        price_jobs = lambda at: [job for job in plan(fixture(), state, at) if job["kind"] == "price"]
+        assert not price_jobs(slot - timedelta(minutes=30))
+        assert not price_jobs(slot - timedelta(minutes=10))
+        assert len(price_jobs(slot)) == 1
+        assert not price_jobs(slot + timedelta(minutes=20))
+        state["done"][price_jobs(slot)[0]["key"]] = {}
+        assert not price_jobs(slot + timedelta(minutes=15))
+
+
+def test_unchanged_price_observation_records_a_baseline_without_a_post(tmp_path):
+    state = new_state()
+    slot = datetime(2026, 12, 5, 0, 30, tzinfo=timezone.utc)
+    job = next(j for j in plan(fixture(), state, slot) if j["kind"] == "price")
+    observation = {"price_snapshot": {"1": {"now_cost": 56}}}
+    handler = lambda job, directory: {"changed": False, "comparable": True, "observation": observation}
+
+    results = execute([job], state, tmp_path, handler, clock=lambda: slot)
+
+    assert results[0]["status"] == "unchanged"
+    assert state["official_price"] == observation
+    assert not list(tmp_path.rglob("*.png"))
+    assert not list(tmp_path.rglob("*.txt"))

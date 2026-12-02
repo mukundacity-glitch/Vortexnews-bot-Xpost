@@ -16,7 +16,8 @@ def new_state():
 
 def check_state(state):
     if (state.get("schema_version") != 1 or not isinstance(state.get("done"), dict)
-            or not isinstance(state.get("observed_finished"), dict)):
+            or not isinstance(state.get("observed_finished"), dict)
+            or not isinstance(state.get("official_price", {}), dict)):
         raise ValueError("Invalid draft ledger; refusing reset")
     return state
 
@@ -84,11 +85,9 @@ def plan(snapshot, state, now, *, preview=False):
                 max(event["previous"],cutoff-timedelta(hours=28)),cutoff,gw)
     if not preview:
         local = now.astimezone(ET)
-        price_target = datetime.combine(local.date(),time(19),ET)
-        if local < price_target:
-            price_target -= timedelta(days=1)
+        price_target = datetime.combine(local.date(), time(19, 30), ET)
         add("price",f"price:{price_target.date().isoformat()}",price_target,
-            price_target+timedelta(days=1),int(event["event_id"]) if event else None)
+            price_target+timedelta(minutes=20),int(event["event_id"]) if event else None)
     # One Wednesday editorial draft; existing due reports have priority.
     # Actual account-wide release spacing is a separate scheduler dependency.
     if not preview and event and local.weekday() == 2:
@@ -97,7 +96,7 @@ def plan(snapshot, state, now, *, preview=False):
         key = f"six_differentials:{local.date().isoformat()}"
         reservations = [target + timedelta(minutes=m) for m in (0, 20, 40)]
         reservations += [max(event["previous"], event["deadline"]-timedelta(hours=28)),
-                         price_target, price_target+timedelta(minutes=20)]
+                         price_target]
         if prior:
             reservations.extend(finished+timedelta(hours=h) for h in (1, 4, 5))
         recent = [r["generated_at"] for r in state["done"].values()

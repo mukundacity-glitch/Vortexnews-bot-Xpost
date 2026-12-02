@@ -1,8 +1,6 @@
 name: "02 - FPLVORTEX Manual Price Diagnostics"
 
-# GitHub Actions cron is UTC and does not follow US daylight saving time.
-# 00:00 UTC is 7:00 PM ET in standard time and 8:00 PM ET in daylight time.
-# This is a once-daily catch-up run, not an event watcher.
+# Manual diagnostics only. The central scheduler owns the confirmed price slot.
 on:
   workflow_dispatch:
     inputs:
@@ -40,25 +38,6 @@ jobs:
         run: pip install -r requirements.txt
       - name: Run full regression suite
         run: python -m pytest -q
-      - name: Validate price-only dry run with live official FPL data
-        if: github.head_ref == 'feature/price-watch-59-completion'
-        run: |
-          mkdir -p artifacts/task2
-          python -c "import json; from task2_price_watch import fetch_json,FPL_BOOTSTRAP; data,error=fetch_json(FPL_BOOTSTRAP); assert data and not error; open('artifacts/task2/price_bootstrap.json','w').write(json.dumps(data))"
-          python -c "import json; from task2_price_watch import generate_price_post,utc_now; generate_price_post(json.load(open('artifacts/task2/price_bootstrap.json')),{},utc_now(),'artifacts/task2')"
-          git archive --format=zip --output=artifacts/task2/price-source.zip HEAD
-      - name: Export price validation source and media for local verification
-        if: github.head_ref == 'feature/price-watch-59-completion'
-        uses: actions/upload-artifact@v4
-        with:
-          name: price-59-validation
-          include-hidden-files: true
-          path: |
-            artifacts/task2/price_*
-            artifacts/task2/price-source.zip
-            .cache/render_assets/
-          retention-days: 1
-
 
   task2:
     if: github.event_name != 'pull_request'
@@ -101,8 +80,6 @@ jobs:
           name: task2-report-${{ github.run_id }}
           path: |
             artifacts/task2/status.json
-            artifacts/task2/price_watch.png
-            artifacts/task2/price_watch.txt
             data/task2_state.json
           if-no-files-found: warn
           retention-days: 30

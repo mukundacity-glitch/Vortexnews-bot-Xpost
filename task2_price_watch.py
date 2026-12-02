@@ -164,33 +164,25 @@ def price_families(
                         "change_m": delta / 10,
                     })
 
-    projection_source = (os.getenv("FPL_PRICE_PROJECTION_URL") or "").strip()
-    potential_status = status(
-        "A) Potential Price Changes",
-        "NO VERIFIED DATA" if not projection_source else "BLOCKED",
-        "No named, validated player-level price-projection provider is configured."
-        if not projection_source else
-        "A provider URL is configured but this build has no verified adapter for its schema.",
-    )
     if not isinstance(previous, dict):
         confirmed_status = status(
-            "B) Confirmed Price Changes / accuracy",
-            "BASELINE CREATED — ACCURACY NOT AVAILABLE",
-            "This is the first valid official FPL observation. No historic change or forecast accuracy can be calculated yet.",
+            "Confirmed Price Changes",
+            "BASELINE CREATED",
+            "This is the first valid official FPL observation. A second official observation is needed to confirm any change.",
         )
     elif confirmed:
         confirmed_status = status(
-            "B) Confirmed Price Changes / accuracy",
+            "Confirmed Price Changes",
             "VERIFIED — NOT PUBLISHED",
-            f"{len(confirmed)} official FPL price change(s) verified against the previous saved observation. No authenticated publisher or Task 2 branded graphic is connected; forecast accuracy remains unavailable without a timestamped prior forecast.",
+            f"{len(confirmed)} official FPL price change(s) verified against the previous saved observation. This diagnostic is read-only.",
         )
     else:
         confirmed_status = status(
-            "B) Confirmed Price Changes / accuracy",
+            "Confirmed Price Changes",
             "UNCHANGED — SKIPPED",
             "No now_cost differences against the previous saved official observation.",
         )
-    return confirmed, [potential_status, confirmed_status], snapshot
+    return confirmed, [confirmed_status], snapshot
 
 
 def pick_five_players(elements: list[dict]) -> list[dict]:
@@ -307,8 +299,7 @@ def blocked_report(observed_at: str, reason: str) -> dict:
         "observed_at_utc": observed_at,
         "sources": [FPL_BOOTSTRAP, FPL_FIXTURES],
         "families": [
-            status("A) Potential Price Changes", "BLOCKED", reason),
-            status("B) Confirmed Price Changes / accuracy", "BLOCKED", reason),
+            status("Confirmed Price Changes", "BLOCKED", reason),
             status("C) Five FPL Picks player comparison", "BLOCKED", reason),
             status("D) Projected Goals, Clean Sheets & FDR", "BLOCKED", reason),
         ],
@@ -358,23 +349,7 @@ def run() -> dict:
         report["details"]["official_fpl_observed_at"] = observed_at
         report["details"]["official_fpl_fixture_count"] = len(fixtures) if isinstance(fixtures, list) else None
 
-        # Prepare the price graphic only; other Task 2 families are unchanged.
-        if bootstrap.get("teams") and bootstrap.get("total_players"):
-            try:
-                post = generate_price_post(bootstrap, state, observed_at, REPORT_PATH.parent)
-                report["details"]["price_post"] = post
-                price_reason = (
-                    "Official FPL next-update targets and likelihood; predictions are not guaranteed."
-                    if post["mode"] == "predictions"
-                    else "Official FPL gameweek net transfers; no price predictions are available."
-                )
-                report["families"][0] = status("A) Potential Price Changes",
-                    "DRAFT READY — NOT PUBLISHED",
-                    price_reason)
-                state["price_snapshot_season"] = post["season"]
-            except (ValueError, OSError, KeyError, TypeError) as exc:
-                report["details"]["price_post_error"] = str(exc)
-        # Persist season identity even when official media is missing.
+        # Manual diagnostics keep their own observation, separate from the scheduled price baseline.
         if bootstrap.get("teams") and bootstrap.get("total_players"):
             from src.rendering.price_watch import season_key
             try:
@@ -439,7 +414,7 @@ def run() -> dict:
         "next_check",
         "Next scheduled daily catch-up check; no event-driven monitoring or exact price-change timing is available.",
     )
-    report["all_families_reported"] = len(report["families"]) == 4
+    report["all_families_reported"] = len(report["families"]) == 3
     REPORT_PATH.parent.mkdir(parents=True, exist_ok=True)
     REPORT_PATH.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     for family in report["families"]:
@@ -459,6 +434,10 @@ def generate_price_post(bootstrap, state, observed_at, output_dir, *, media=None
     for path in (graphic, text_path):
         path.unlink(missing_ok=True)
     report = price_report(bootstrap, state, observed_at)
+    result = {"season": report["season"], "mode": report["mode"],
+              "confirmed": report["confirmed"], "confirmed_comparable": report["confirmed_comparable"]}
+    if not report["confirmed"]:
+        return result
     options = {"test_label": test_label}
     if media is not None:
         options["media"] = media
@@ -466,9 +445,7 @@ def generate_price_post(bootstrap, state, observed_at, output_dir, *, media=None
     text = caption(report)
     text_path.write_text(text + "\n", encoding="utf-8")
     print(text)
-    return {"season": report["season"], "mode": report["mode"], "graphic": str(graphic),
-            "caption": str(text_path), "confirmed": report["confirmed"],
-            "confirmed_comparable": report["confirmed_comparable"]}
+    return {**result, "graphic": str(graphic), "caption": str(text_path)}
 
 
 def price_dry_run():

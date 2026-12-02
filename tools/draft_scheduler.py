@@ -65,15 +65,22 @@ def execute(jobs,state,root,handler,*,clock=now_utc,preview=False):
                   "availability" if kind.startswith("availability_") else kind)
         identity=(family,job["gameweek"])
         try:
+            outcome = None
             if identity in produced:
                 # Simultaneously due editions use one verified artifact, not two identical posts.
                 first=produced[identity]
                 receipt={"status":"coalesced","same_as":first["key"],"hashes":first["hashes"]}
             else:
-                handler(job,target)
-                hashes=validate(target)
-                receipt={"status":"generated","hashes":hashes}
+                outcome = handler(job, target)
+                if kind == "price" and outcome is not None and not outcome["changed"]:
+                    receipt = {"status": "unchanged" if outcome["comparable"] else "baseline_recorded"}
+                else:
+                    hashes = validate(target)
+                    receipt = {"status": "generated", "hashes": hashes}
             if not preview and clock()>=_utc(job["cutoff"]):
+                if kind == "price":
+                    for name in ("price_watch.png", "price_watch.txt"):
+                        (target / name).unlink(missing_ok=True)
                 results.append({**job,"status":"missed_deadline_after_generation"})
                 continue
             receipt["generated_at"]=clock().isoformat()
@@ -81,6 +88,8 @@ def execute(jobs,state,root,handler,*,clock=now_utc,preview=False):
             if receipt["status"]=="generated":
                 produced[identity]={"key":job["key"],"hashes":receipt["hashes"]}
             if not preview:
+                if kind == "price" and outcome is not None:
+                    state["official_price"] = outcome["observation"]
                 state["done"][job["key"]]=receipt
         except Exception as exc:
             # Do not expose API keys or private request URLs in logs.
@@ -88,7 +97,7 @@ def execute(jobs,state,root,handler,*,clock=now_utc,preview=False):
     return results
 
 
-def handlers(snapshot, *, preview=False):
+def handlers(snapshot, *, preview=False, state=None):
     markets={}
     def market(gw):
         if gw not in markets:
@@ -168,17 +177,23 @@ def handlers(snapshot, *, preview=False):
             from src.six_differentials import generate
             generate(snapshot, gw, directory)
         elif kind=="price":
-            from task2_price_watch import load_state,save_state,generate_price_post,official_price_snapshot,STATE_SCHEMA_VERSION
-            price_state,error=load_state()
-            if error:
-                raise ValueError("Price observation history invalid")
-            observed=current.isoformat()
-            report=generate_price_post(snapshot["bootstrap"],price_state,observed,directory)
-            validate(directory)
-            price_state.update(price_snapshot=official_price_snapshot(snapshot["bootstrap"]["elements"]),
-                               price_snapshot_observed_at=observed,
-                               price_snapshot_season=report["season"],schema_version=STATE_SCHEMA_VERSION)
-            save_state(price_state)
+            from task2_price_watch import generate_price_post, official_price_snapshot
+
+            observed = snapshot["fetched_at"]
+            if not timedelta(0) <= current - _utc(observed) <= timedelta(minutes=10):
+                raise ValueError("Stale official price data")
+            prior = state.get("official_price", {}) if state is not None else {}
+            prices = official_price_snapshot(snapshot["bootstrap"]["elements"])
+            if not prices:
+                raise ValueError("Official FPL returned no valid prices")
+            report = generate_price_post(snapshot["bootstrap"], prior, observed, directory)
+            return {
+                "changed": bool(report["confirmed"]),
+                "comparable": report["confirmed_comparable"],
+                "observation": {"price_snapshot": prices,
+                                "price_snapshot_observed_at": observed,
+                                "price_snapshot_season": report["season"]},
+            }
         else:
             raise ValueError("Unsupported report")
     return run
@@ -189,6 +204,7 @@ def main():
     parser.add_argument("--output-dir",type=Path,required=True)
     parser.add_argument("--state",type=Path,default=STATE_PATH)
     parser.add_argument("--preview",action="store_true")
+    parser.add_argument("--price-only", action="store_true", help="Run the dedicated price slot")
     args=parser.parse_args()
     state=new_state() if args.preview else load_state(args.state)
     snapshot=fetch_analysis_snapshot()
@@ -197,14 +213,16 @@ def main():
         update_match_history(snapshot["bootstrap"],snapshot["fixtures"])
         observe(snapshot,state,now)
     jobs=plan(snapshot,state,now,preview=args.preview)
-    results=execute(jobs,state,args.output_dir,handlers(snapshot,preview=args.preview),preview=args.preview)
+    if args.price_only:
+        jobs = [job for job in jobs if job["kind"] == "price"]
+    results=execute(jobs,state,args.output_dir,handlers(snapshot,preview=args.preview,state=state),preview=args.preview)
     # Record the two planned release offsets, not any X publication.
     write_json(args.output_dir/"manifest.json",{"observed_at":now.isoformat(),"results":results,
         "x_posts":0,"mode":"read_only_draft","expert_consensus":"blocked: no approved expert dataset",
         "future_release_offsets_minutes":{"press":0,"projected_pre":20,"players":40}})
     if not args.preview:
         write_json(args.state,state)
-    failed=[r for r in results if r["status"] not in {"generated","coalesced"}]
+    failed=[r for r in results if r["status"] not in {"generated","coalesced","unchanged","baseline_recorded"}]
     print(f"Draft jobs: {len(results)}; incomplete: {len(failed)}; X posts: 0")
     # Scheduled failures leave successful draft artifacts/ledger available for
     # upload; retry unfinished jobs on the next tick. PR previews must pass.

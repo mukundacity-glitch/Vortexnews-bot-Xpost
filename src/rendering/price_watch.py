@@ -3,8 +3,7 @@ from __future__ import annotations
 
 import io
 import json
-import math
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -32,100 +31,65 @@ def season_key(bootstrap):
 
 
 def price_report(bootstrap, state, observed_at, history_path=MATCH_HISTORY_PATH):
-    """Prefer official predictions and show observed transfers during calibration."""
+    """Compare same-season official prices from two independently saved snapshots."""
     season = season_key(bootstrap)
     archive = json.loads(Path(history_path).read_text(encoding="utf-8"))
     if archive.get("schema_version") != 1 or not isinstance(archive.get("official_fpl_seasons"), dict):
         raise ValueError("Independent FPL archive unavailable")
     if archive["official_fpl_seasons"] and season not in archive["official_fpl_seasons"]:
         raise ValueError("Official fixture archive must be refreshed for this season")
-    teams = {t["id"]: t for t in bootstrap["teams"]}
+    teams = {team["id"]: team for team in bootstrap["teams"]}
     players = bootstrap["elements"]
-    if len({p["id"] for p in players}) != len(players):
-        raise ValueError("Duplicate official player IDs")
+    if not players or len({player["id"] for player in players}) != len(players):
+        raise ValueError("Official FPL player identities missing or duplicated")
     now = datetime.fromisoformat(observed_at.replace("Z", "+00:00"))
     if now.tzinfo is None:
         raise ValueError("Observation has no timezone")
+
+    comparable = False
     prior = state.get("price_snapshot", {})
     previous_at = state.get("price_snapshot_observed_at")
-    comparable = False
     if previous_at and state.get("price_snapshot_season") == season:
         before = datetime.fromisoformat(previous_at.replace("Z", "+00:00"))
-        comparable = before.tzinfo is not None and timedelta(0) < now-before <= timedelta(hours=48)
-    rows, transfers, confirmed = [], [], []
-    for p in players:
-        club = teams.get(p.get("team"))
-        cost, code = p.get("now_cost"), p.get("code")
-        if not club or type(cost) is not int or cost <= 0 or type(code) is not int or code <= 0:
-            continue
-        if not p.get("web_name") or not club.get("code"):
-            continue
-        row = {"id": p["id"], "code": code, "name": p["web_name"],
-               "club": club["name"], "club_code": club["code"], "cost": cost}
-        old = prior.get(str(p["id"]), {})
-        if comparable and old.get("code") == code and type(old.get("now_cost")) is int:
-            delta = cost-old["now_cost"]
-            if delta:
-                confirmed.append({**row, "change_m": delta/10})
-        transfers_in, transfers_out = p.get("transfers_in_event"), p.get("transfers_out_event")
-        if (not p.get("has_temporary_code") and type(transfers_in) is int
-                and type(transfers_out) is int and min(transfers_in, transfers_out) >= 0
-                and transfers_in != transfers_out):
-            transfers.append({**row, "net_transfers": transfers_in - transfers_out})
-        if p.get("price_change_calibrating") is not False or p.get("has_temporary_code"):
-            continue
-        lock = p.get("price_change_locked_until")
-        if lock:
-            try:
-                locked_until = datetime.fromisoformat(lock.replace("Z", "+00:00"))
-                if locked_until.tzinfo is None or locked_until > now:
-                    continue
-            except (TypeError, ValueError):
+        if before.tzinfo is None or now <= before:
+            raise ValueError("Saved price observation must precede the current snapshot")
+        comparable = now-before <= timedelta(hours=48)
+
+    confirmed = []
+    if comparable:
+        for player in players:
+            old = prior.get(str(player["id"]), {})
+            previous_cost = old.get("now_cost")
+            cost = player.get("now_cost")
+            code = player.get("code")
+            if (player.get("has_temporary_code") or type(code) is not int or code <= 0
+                    or old.get("code") != code or type(cost) is not int or cost <= 0
+                    or type(previous_cost) is not int or previous_cost <= 0 or previous_cost == cost):
                 continue
-        projections = p.get("price_change_projections")
-        if not isinstance(projections, list):
-            continue
-        next_update = [v for v in projections if isinstance(v, dict) and v.get("offset") == 0]
-        if len(next_update) != 1:
-            continue
-        v = next_update[0]
-        try:
-            target = float(v["projected_percent"])
-            progress = float(p["price_change_percent"])
-            likelihood = v["likelihood"]
-        except (KeyError, ValueError, TypeError):
-            continue
-        if (not math.isfinite(target) or not math.isfinite(progress)
-                or type(likelihood) is not int or not -5 <= likelihood <= 5
-                or target == 0 or target*likelihood <= 0):
-            continue
-        label = {5: "Very Likely", 4: "Likely", 3: "Possible", 2: "Possible", 1: "Low"}[abs(likelihood)]
-        rows.append({**row, "target": target, "progress": progress,
-                     "likelihood": likelihood, "label": label})
-    mode = "predictions" if rows else "transfers"
-    if mode == "transfers":
-        if not transfers:
-            raise ValueError("No official FPL price projections or net transfer activity available")
-        rows = transfers
-    metric = "target" if mode == "predictions" else "net_transfers"
-    rises = sorted((r for r in rows if r[metric] > 0), key=lambda r: (-r[metric], r["id"]))
-    drops = sorted((r for r in rows if r[metric] < 0), key=lambda r: (r[metric], r["id"]))
+            club = teams.get(player.get("team"))
+            if not club or not club.get("code") or not player.get("web_name"):
+                raise ValueError("Missing official identity for a confirmed price change")
+            confirmed.append({"id": player["id"], "code": code, "name": player["web_name"],
+                              "club": club["name"], "club_code": club["code"], "cost": cost,
+                              "old_cost": previous_cost, "change_m": (cost-previous_cost)/10})
+    rises = sorted((row for row in confirmed if row["change_m"] > 0),
+                   key=lambda row: (-row["change_m"], row["name"], row["id"]))
+    drops = sorted((row for row in confirmed if row["change_m"] < 0),
+                   key=lambda row: (row["change_m"], row["name"], row["id"]))
     return {"season": season, "observed_at": observed_at, "rises": rises, "drops": drops,
-            "mode": mode, "confirmed": confirmed, "confirmed_comparable": comparable}
+            "mode": "confirmed", "confirmed": confirmed, "confirmed_comparable": comparable}
 
 
 def caption(report):
     def names(rows):
-        return ", ".join(r["name"] for r in rows[:3]) or "None"
-    rises, drops = names(report["rises"]), names(report["drops"])
-    if report["mode"] == "transfers":
-        header = "FPL PRICE WATCH | Gameweek net transfers"
-        footer = "Official FPL data. No official price predictions available. #FPL #FPLVortex"
-        text = f"{header}\nNet in: {rises}\nNet out: {drops}\n{footer}"
-        return text if len(text) <= 280 else f"{header}\n{footer}"
-    text = f"FPL PRICE WATCH | Official predictions\nRise watch: {rises}\nDrop watch: {drops}\nOfficial FPL predictor. Targets are not guaranteed price changes. #FPL #FPLVortex"
+        return ", ".join(row["name"] for row in rows[:3]) or "None"
+
+    header = "FPL CONFIRMED PRICE CHANGES"
+    footer = "Official FPL prices • #FPL #FPLVORTEX"
+    rises, drops = report["rises"], report["drops"]
+    text = f"{header}\nRises ({len(rises)}): {names(rises)}\nFalls ({len(drops)}): {names(drops)}\n{footer}"
     if len(text) > 280:
-        text = "FPL PRICE WATCH | Official FPL price-change predictor. Targets are a guide, not guaranteed changes. #FPL #FPLVortex"
+        return f"{header}\n{len(rises)} rises, {len(drops)} falls\n{footer}"
     return text
 
 
@@ -174,43 +138,37 @@ def official_media(row):
 def render_price_watch(report, destination, *, media=official_media, test_label=False):
     """Render the supplied two-column reference; no external graphic generator."""
     # Render only rows with the correct player and club assets. Missing media
-    # never substitutes another identity. Refill the top ten from the ranked list.
+    # never substitutes another identity. Require every player shown in the graphic and caption.
     selected = {}
     for side in ("rises", "drops"):
         ready = []
-        for row in report[side]:
+        for row in report[side][:10]:
             portrait, badge = media(row)
-            if portrait is not None and badge is not None:
-                ready.append((row, portrait, badge))
-                if len(ready) == 10:
-                    break
-        if report[side] and not ready:
-            raise ValueError(f"Official player portrait or club badge missing for every {side} candidate")
+            if portrait is None or badge is None:
+                raise ValueError(f"Official portrait or club badge missing for player {row['id']}")
+            ready.append((row, portrait, badge))
         selected[side] = ready
-    predictions = report["mode"] == "predictions"
     im = Image.new("RGB", SIZE, "#FFF0D8")
     d = ImageDraw.Draw(im)
     with Image.open(LOGO) as logo:
         paste_contain(im, logo.convert("RGBA"), (34, 24, 184, 96))
-    heading = "PRICE CHANGE PREDICTIONS" if predictions else "FPL PRICE WATCH"
+    heading = "CONFIRMED PRICE CHANGES"
     d.text((205, 24), heading, font=font(50), fill=INK)
-    stamp = datetime.fromisoformat(report["observed_at"].replace("Z", "+00:00")).astimezone(ZoneInfo("Europe/London"))
-    d.text((208, 82), stamp.strftime("%A, %d %B %Y • %H:%M UK"), font=font(25), fill=INK)
-    subtitle = ("Official FPL next-update predictions • target progress, not probability" if predictions
-                else "Official FPL gameweek transfer activity • no price predictions available")
+    stamp = datetime.fromisoformat(report["observed_at"].replace("Z", "+00:00")).astimezone(ZoneInfo("America/New_York"))
+    d.text((208, 82), stamp.strftime("%A, %d %B %Y • %I:%M %p %Z"), font=font(25), fill=INK)
+    subtitle = "Official FPL prices compared with the prior verified observation"
     d.text((208, 115), subtitle, font=font(22, "regular"), fill=INK)
     if test_label:
         d.text((1880, 90), "TEST DATA", font=font(24), fill=RED, anchor="ra")
-    rise_title, drop_title = ("▲ PRICE RISES", "▼ PRICE DROPS") if predictions else ("▲ NET TRANSFERS IN", "▼ NET TRANSFERS OUT")
+    rise_title, drop_title = "▲ PRICE RISES", "▼ PRICE FALLS"
     for x, title, color, rows in ((24, rise_title, GREEN, selected["rises"]),
                                    (972, drop_title, RED, selected["drops"])):
         d.rounded_rectangle((x, 157, x+924, 1018), radius=16, fill="white", outline="#C7BBA9", width=2)
         d.rounded_rectangle((x, 157, x+924, 214), radius=14, fill=color)
         d.text((x+20, 165), title, font=font(36), fill="white")
         d.text((x+102, 222), "PLAYER / CLUB", font=font(20), fill=INK)
-        if predictions:
-            d.text((x+655, 222), "LIKELIHOOD", font=font(20), fill=INK, anchor="ma")
-        d.text((x+900, 222), "PREDICTION" if predictions else "NET TRANSFERS", font=font(20), fill=INK, anchor="ra")
+        d.text((x+680, 222), "OLD PRICE", font=font(20), fill=INK, anchor="ma")
+        d.text((x+900, 222), "CHANGE", font=font(20), fill=INK, anchor="ra")
         for i, (row, portrait, badge) in enumerate(rows):
             y = 255+75*i
             d.rounded_rectangle((x+10, y, x+914, y+69), radius=10, fill="#FFFFFF", outline="#D8D0C3", width=2)
@@ -223,23 +181,16 @@ def render_price_watch(report, destination, *, media=official_media, test_label=
             d.text((x+106, y+3), name, font=font(size), fill=INK)
             paste_contain(im, badge, (x+106, y+39, x+132, y+64))
             d.text((x+139, y+41), f"{row['club']}  •  £{row['cost']/10:.1f}m", font=font(21), fill=INK)
-            if predictions:
-                d.rounded_rectangle((x+555, y+17, x+755, y+52), radius=17,
-                                    fill="#D8F2E5" if color == GREEN else "#F9DFE5")
-                d.text((x+655, y+34), row["label"], font=font(21), fill=color, anchor="mm")
-                d.text((x+900, y+4), "TARGET %", font=font(17), fill=INK, anchor="ra")
-                d.text((x+900, y+27), f"{abs(row['target']):.1f}%", font=font(33), fill=color, anchor="ra")
-            else:
-                d.text((x+900, y+13), f"{row['net_transfers']:+,}", font=font(33), fill=color, anchor="ra")
+            d.text((x+680, y+30), f"£{row['old_cost']/10:.1f}m", font=font(28), fill=INK, anchor="mm")
+            sign = "+" if row["change_m"] > 0 else "−"
+            d.text((x+900, y+13), f"{sign}£{abs(row['change_m']):.1f}m", font=font(33), fill=color, anchor="ra")
         if not rows:
-            d.text((x+25, 280), "No qualifying players", font=font(30), fill=INK)
-    note = "Predictions may change" if predictions else "Net transfers are for the current gameweek"
-    d.text((30, 1033), f"FPL VORTEX  •  Official FPL API  •  {note}  •  #FPL #FPLVortex", font=font(21), fill=INK)
+            d.text((x+25, 280), "No confirmed changes", font=font(30), fill=INK)
+    note = "Largest changes shown first"
+    d.text((30, 1033), f"FPL VORTEX  •  Official FPL API  •  {note}  •  @FPLVORTEXM", font=font(21), fill=INK)
     destination = Path(destination)
     destination.parent.mkdir(parents=True, exist_ok=True)
     temp = destination.with_suffix(".tmp")
     im.save(temp, format="PNG")
     temp.replace(destination)
-    report["rises"] = [row for row, _, _ in selected["rises"]]
-    report["drops"] = [row for row, _, _ in selected["drops"]]
     return destination

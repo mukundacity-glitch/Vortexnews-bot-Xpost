@@ -13,16 +13,10 @@ def fixture():
         "fixtures": [{"event": 14, "team_h": 1, "team_a": 2, "finished": False}]}
 
 
-def completed_price_state():
-    state = new_state()
-    state["done"]["price:2026-12-01"] = {}
-    return state
-
-
 def test_wednesday_only_and_date_dedup():
     data = fixture()
     now = datetime(2026, 12, 2, 19, 45, tzinfo=timezone.utc)
-    state = completed_price_state()
+    state = new_state()
     items = [j for j in plan(data, state, now) if j["kind"] == "six_differentials"]
     assert len(items) == 1
     state["done"][items[0]["key"]] = {"generated_at": now.isoformat()}
@@ -33,10 +27,13 @@ def test_wednesday_only_and_date_dedup():
 def test_existing_due_jobs_take_priority():
     data = fixture()
     now = datetime(2026, 12, 2, 19, 45, tzinfo=timezone.utc)
-    state = completed_price_state()
+    state = new_state()
     state["done"]["existing"] = {"generated_at": now.isoformat()}
     assert not any(j["kind"] == "six_differentials" for j in plan(data, state, now))
-    assert not any(j["kind"] == "six_differentials" for j in plan(data, new_state(), now))
+    # An overdue availability job takes precedence if one is due.
+    state = new_state()
+    state["observed_finished"]["2026-08-21:13"] = (now - timedelta(hours=2)).isoformat()
+    assert not any(j["kind"] == "six_differentials" for j in plan(data, state, now))
 
 
 def test_caption_five_lines_and_four_hashtags():
