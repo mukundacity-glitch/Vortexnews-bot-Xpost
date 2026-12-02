@@ -9,6 +9,7 @@ This workflow replaces separate automatic press and daily Task 2 schedules. It h
 - Projected goals after gameweek: four hours after observed official completion.
 - Confirmed Price Changes: daily at 7:30 PM Eastern. The first verified run records a baseline. Later runs draft only confirmed differences in official prices.
 - My Gameweek Review: when all assigned fixtures are finished and FPL verifies the official results. The review compares the configured entry’s finalized picks and ranks across official FPL endpoints.
+- Wildcard Fixture Intelligence: 36 hours after observed official fixture completion, before the next deadline. The static WC-FH roadmap uses official FPL estimates for the next round and fixture-adjusted estimates for the rest of the six-week horizon.
 - Player Radar: 11:30 AM Eastern, Saturday through Thursday, with verified five-gameweek data and a rolling six-day player exclusion.
 - Six Differentials: Wednesday at 2:45 PM Eastern, with the official deadline and existing reservations taking priority.
 - Official match archive, price observations and successful draft receipts persist in Git. Historical X ledger is not changed.

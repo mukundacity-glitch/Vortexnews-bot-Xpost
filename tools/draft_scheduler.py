@@ -9,6 +9,8 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
+import sys
 
 from PIL import Image
 from src.central_scheduler import ET, check_state, new_state, observe, plan
@@ -168,6 +170,15 @@ def handlers(snapshot, *, preview=False, state=None):
             render(report,directory/"availability.png")
             (directory/"caption.txt").write_text(caption(report),encoding="utf-8")
             (directory/"availability.audit.txt").write_text(audit_text(report),encoding="utf-8")
+        elif kind == "wildcard":
+            source = os.environ["WC_FH_SOURCE"]
+            if not (Path(source) / "wc_fh" / "broadcast.py").is_file():
+                raise ValueError("The pinned WC-FH renderer is unavailable")
+            environment = dict(os.environ, PYTHONPATH=source)
+            environment.pop("ODDS_API_KEY", None)
+            subprocess.run([sys.executable, "-m", "src.wildcard_fixture_intelligence",
+                            "--gameweek", str(gw), "--output-dir", str(directory)],
+                           env=environment, check=True, timeout=240)
         elif kind == "manager_review":
             from src.gameweek_review import generate
 
