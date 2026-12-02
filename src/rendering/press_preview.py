@@ -79,7 +79,7 @@ def press_updates(bootstrap, fixtures, event, now, history_path, *, since=None, 
             continue
         chance = player.get("chance_of_playing_next_round")
         rows.append({
-            "name": player["web_name"], "club": teams[team]["name"],
+            "name": player["web_name"], "club": teams[team]["name"], "team_id": team,
             "opponents": ", ".join(opponents[team]), "status": status,
             "chance": chance if type(chance) is int and 0 <= chance <= 100 else None,
             "news": news, "updated": updated, "id": player["id"],

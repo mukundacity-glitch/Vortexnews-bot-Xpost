@@ -24,9 +24,10 @@ Scheduled receipts reserve up to seven draft release slots per Eastern date. Res
 at least 20 minutes apart across midnight and daylight-saving changes. Identical availability
 and projected-goal facts share a release slot even when they are rendered on different runs.
 Conflicts are recorded on the draft receipt. A confirmed press-report timestamp is required before
-reserving the protected press sequence. The scheduler records this timestamp when the official FPL
-news covers every participating club and the team-news artifact passes validation. This verifies
-the team-news draft. Conference completion itself is still unconfirmed. Drafts without a timestamp
+reserving the protected press sequence. The scheduler records this timestamp after validating a
+nonempty official team-news artifact. Before the estimated press slot, the draft must cover every
+participating club. From that slot onward, the caption shows how many clubs have fresh reports.
+Conference completion itself is still unconfirmed. Drafts without a timestamp
 remain on hold. A downstream draft that misses its offset cannot reserve a past slot.
 Failed drafts remain eligible for retry until their
 official cutoff. Expired retries are recorded separately from successful drafts.
@@ -35,6 +36,10 @@ Breaking injury and suspension alerts record the official FPL update identity on
 post ID. The scheduled roundup uses the latest committed receipts to omit matching updates.
 Changed official updates and likely-starter picks remain eligible. Older alerts without update
 receipts cannot be matched automatically.
+
+Changes to the scheduler on `main` also run its normal execution path with temporary state.
+The verification run uploads artifacts and leaves production state untouched. Scheduled runs use
+the tracked draft state and keep the same report eligibility times.
 
 Run the Central FPL draft scheduler manually with **full_preview** to render the implemented
 reports together. It uses official player and fixture data, the configured market input, and
