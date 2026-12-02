@@ -1,0 +1,45 @@
+name: Diagnose X renewal GitHub permission
+on:
+  push:
+    branches: ['setup/official-x-publisher']
+    paths: ['.github/workflows/check-renewal-permission.yml']
+permissions:
+  contents: read
+jobs:
+  permission:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check GitHub credential without changing any secrets or X tokens
+        env:
+          GH_TOKEN: ${{ secrets.GH_X_TOKEN_RENEWAL }}
+        run: |
+          python3 - <<'PY'
+          import os, urllib.request, urllib.error
+          token = os.environ.get("GH_TOKEN", "").strip()
+          if not token:
+              raise SystemExit("GH_X_TOKEN_RENEWAL is missing.")
+          base = "https://api.github.com/"
+          paths = ["user", "repos/mukundacity-glitch/Vortexnews-bot-Xpost/actions/secrets/public-key",
+                   "repos/mukundacity-glitch/Vortexnews-bot-Xpost/actions/secrets/X_REFRESH_TOKEN"]
+          failed = False
+          for path in paths:
+              request = urllib.request.Request(base+path, headers={
+                  "Authorization": "Bearer "+token,
+                  "Accept": "application/vnd.github+json",
+                  "X-GitHub-Api-Version": "2022-11-28",
+                  "User-Agent": "FPL-Vortex-permission-check",
+              })
+              try:
+                  with urllib.request.urlopen(request, timeout=15) as res:
+                      print(path, "HTTP", res.status, flush=True)
+              except urllib.error.HTTPError as exc:
+                  print(path, "HTTP", exc.code, flush=True)
+                  failed = True
+              except OSError:
+                  print(path, "network failure", flush=True)
+                  failed = True
+          if failed:
+              raise SystemExit("GitHub credential permission check failed. No secrets or X tokens changed.")
+          print("Read access verified. Write access and X renewal require separate verification.")
+          PY
