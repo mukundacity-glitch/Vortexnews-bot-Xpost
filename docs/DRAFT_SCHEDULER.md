@@ -18,3 +18,11 @@ This workflow replaces separate automatic press and daily Task 2 schedules. It h
 - Solio is fallback only for missing market inputs; fallback graphic publication remains blocked until reuse permission and complete fixture-level fields are verified.
 
 The old Task 2 workflow and press preview remain manual diagnostics, not scheduled competing generation routes.
+
+
+Scheduled receipts reserve up to seven draft release slots per Eastern date. Reservations must be
+at least 20 minutes apart across midnight and daylight-saving changes. Identical availability
+and projected-goal facts share a release slot even when they are rendered on different runs.
+Conflicts are recorded on the draft receipt. A confirmed press-report timestamp is required before
+reserving the protected press sequence. Failed drafts remain eligible for retry until their
+official cutoff. Expired retries are recorded separately from successful drafts.

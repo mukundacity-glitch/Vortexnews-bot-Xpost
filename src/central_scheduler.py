@@ -20,7 +20,9 @@ def check_state(state):
     if (state.get("schema_version") != 1 or not isinstance(state.get("done"), dict)
             or not isinstance(state.get("observed_finished"), dict)
             or not isinstance(state.get("official_price", {}), dict)
-            or not isinstance(state.get("reviews", {}), dict)):
+            or not isinstance(state.get("reviews", {}), dict)
+            or not isinstance(state.get("pending", {}), dict)
+            or not isinstance(state.get("missed", {}), dict)):
         raise ValueError("Invalid draft ledger; refusing reset")
     return state
 
