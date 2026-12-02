@@ -6,6 +6,7 @@ from tools.draft_scheduler import execute
 
 NOW=datetime(2026,12,4,17,tzinfo=timezone.utc)
 DEADLINE=NOW+timedelta(hours=18)
+FIRST_KICKOFF=DEADLINE+timedelta(minutes=90)
 
 
 def fixture():
@@ -13,7 +14,8 @@ def fixture():
         {"id":13,"deadline_time":(NOW-timedelta(days=4)).isoformat(),"finished":True},
         {"id":14,"deadline_time":DEADLINE.isoformat()}],"elements":[]},
         "fixtures":[{"event":13,"team_h":1,"team_a":2,"finished":True},
-                    {"event":14,"team_h":1,"team_a":2,"finished":False}]}
+                    {"event":14,"team_h":1,"team_a":2,"finished":False,
+                     "kickoff_time":FIRST_KICKOFF.isoformat()}]}
 
 
 def test_pre_deadline_jobs_and_catchup():
@@ -27,7 +29,7 @@ def test_pre_deadline_jobs_and_catchup():
     assert not any(j["kind"] in {"press","projected_pre","players"} for j in plan(snapshot,state,DEADLINE))
 
 
-def test_post_completion_and_28h_slots():
+def test_post_completion_and_pre_kickoff_slots():
     state=new_state()
     snapshot=fixture()
     observe(snapshot,state,NOW-timedelta(hours=6))
@@ -37,6 +39,43 @@ def test_post_completion_and_28h_slots():
     assert len(state["observed_finished"])==1
     observe(snapshot,state,NOW)
     assert list(state["observed_finished"].values())==[(NOW-timedelta(hours=6)).isoformat()]
+
+
+def test_availability_starts_24_hours_before_earliest_official_kickoff():
+    snapshot = fixture()
+    snapshot["fixtures"].insert(0, {**snapshot["fixtures"][-1],
+        "kickoff_time": (FIRST_KICKOFF + timedelta(days=1)).isoformat()})
+    target = FIRST_KICKOFF - timedelta(hours=24)
+    state = new_state()
+
+    def pre_kickoff_jobs(at):
+        return [job for job in plan(snapshot, state, at) if job["kind"] == "availability_28h"]
+
+    assert not pre_kickoff_jobs(target - timedelta(minutes=1))
+    job, = pre_kickoff_jobs(target)
+    assert job["target"] == target.isoformat()
+    assert job["cutoff"] == DEADLINE.isoformat()
+    state["done"][job["key"]] = {}
+    assert not pre_kickoff_jobs(target + timedelta(minutes=5))
+
+
+def test_missing_kickoff_holds_only_the_pre_kickoff_edition():
+    snapshot = fixture()
+    del snapshot["fixtures"][-1]["kickoff_time"]
+    kinds = {job["kind"] for job in plan(snapshot, new_state(), NOW)}
+    assert "availability_28h" not in kinds
+    assert "press" in kinds
+
+
+def test_wednesday_editorial_uses_updated_availability_window():
+    now = datetime(2026, 12, 9, 19, 45, tzinfo=timezone.utc)
+    snapshot = fixture()
+    deadline = now + timedelta(hours=27, minutes=45)
+    snapshot["bootstrap"]["events"][-1]["deadline_time"] = deadline.isoformat()
+    snapshot["fixtures"][-1]["kickoff_time"] = (deadline + timedelta(minutes=90)).isoformat()
+    kinds = {job["kind"] for job in plan(snapshot, new_state(), now)}
+    assert "six_differentials" in kinds
+    assert "availability_28h" not in kinds
 
 
 def test_failed_press_does_not_block_other_drafts(tmp_path):

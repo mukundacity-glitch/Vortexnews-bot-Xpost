@@ -5,7 +5,7 @@ This workflow replaces separate automatic press and daily Task 2 schedules. It h
 - Official FPL deadline is authoritative, not a guessed kickoff or fixed ET time.
 - Press: one consolidated official team-news edition at the estimated UK conference-completion window, no later than 2.5 hours before the FPL deadline where Actions runs on time. Complete fresh FPL news coverage can trigger earlier. The API cannot verify conference completion.
 - Projected goals and Players to Consider: immediately prepare the drafts after press; independent retries if press fails. Future publication offsets are 20 and 40 minutes.
-- Availability: one hour after observed official completion, and 28 hours before next FPL deadline, coalescing simultaneous editions.
+- Availability: one hour after observed official completion, and eligible 24 hours before the next gameweek's first official kickoff. The pre-kickoff draft waits for all kickoff times in the upcoming gameweek to be known. It is prepared on the first scheduler run after it becomes eligible and expires at the official FPL deadline. Simultaneous editions are coalesced.
 - Projected goals after gameweek: four hours after observed official completion.
 - Confirmed Price Changes: daily at 7:30 PM Eastern. The first verified run records a baseline. Later runs draft only confirmed differences in official prices.
 - My Gameweek Review: when all assigned fixtures are finished and FPL verifies the official results. The review compares the configured entry’s finalized picks and ranks across official FPL endpoints.
