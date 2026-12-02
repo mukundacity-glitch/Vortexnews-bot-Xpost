@@ -27,6 +27,15 @@ Conflicts are recorded on the draft receipt. A confirmed press-report timestamp 
 reserving the protected press sequence. Failed drafts remain eligible for retry until their
 official cutoff. Expired retries are recorded separately from successful drafts.
 
+Each run also writes a provisional Eastern-day lineup in `daily-lineup.json`.
+The lineup fills available time slots with text drafts from official FPL data,
+targeting seven total entries. Existing verified draft reservations keep their
+times. Flexible text drafts yield to those reservations and are recalculated on
+each run. If Price Changes has no draft, the 7:30 PM position can use an
+editorial alternative. The lineup may be short if official evidence is missing.
+`draft_key` entries refer to existing generated graphics and captions.
+This lineup makes no release commitments and does not publish to X.
+
 Run the Central FPL draft scheduler manually with **full_preview** to render the implemented
 reports together. It uses official player and fixture data, the configured market input, and
 the most recently finalized gameweek for the personal review. Price preview checks the baseline
