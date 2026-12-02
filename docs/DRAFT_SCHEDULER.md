@@ -8,6 +8,7 @@ This workflow replaces separate automatic press and daily Task 2 schedules. It h
 - Availability: one hour after observed official completion, and 28 hours before next FPL deadline, coalescing simultaneous editions.
 - Projected goals after gameweek: four hours after observed official completion.
 - Confirmed Price Changes: daily at 7:30 PM Eastern. The first verified run records a baseline. Later runs draft only confirmed differences in official prices.
+- Player Radar: 11:30 AM Eastern, Saturday through Thursday, with verified five-gameweek data and a rolling six-day player exclusion.
 - Six Differentials: Wednesday at 2:45 PM Eastern, with the official deadline and existing reservations taking priority.
 - Official match archive, price observations and successful draft receipts persist in Git. Historical X ledger is not changed.
 - Same GitHub concurrency group as the existing availability monitor prevents overlapping scheduled runners. GitHub scheduling is best effort: delayed or unavailable runners can still miss a deadline, and unavailable source data blocks only the affected report. No X posting is attempted.

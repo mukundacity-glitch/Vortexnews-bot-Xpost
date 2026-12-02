@@ -7,7 +7,7 @@ from tools.press_early_preview import select_event, release_target
 
 ET = ZoneInfo("America/New_York")
 PREDEADLINE = ("press", "projected_pre", "players")
-ALL = (*PREDEADLINE, "availability_after", "availability_28h", "projected_after", "price", "six_differentials")
+ALL = (*PREDEADLINE, "availability_after", "availability_28h", "projected_after", "price", "radar", "six_differentials")
 
 
 def new_state():
@@ -86,6 +86,16 @@ def plan(snapshot, state, now, *, preview=False):
         price_target = datetime.combine(local.date(), time(19, 30), ET)
         add("price",f"price:{price_target.date().isoformat()}",price_target,
             price_target+timedelta(minutes=20),int(event["event_id"]) if event else None)
+    if not preview and event and local.weekday() != 4:
+        radar_start = datetime.combine(local.date(), time(11, 30), ET)
+        radar_end = min(radar_start + timedelta(minutes=20), event["deadline"])
+        recent_radar = any(
+            key.startswith("radar:") and isinstance(receipt, dict) and receipt.get("generated_at")
+            and abs(now - _utc(receipt["generated_at"])) < timedelta(hours=3)
+            for key, receipt in state["done"].items()
+        )
+        if not recent_radar:
+            add("radar", f"radar:{local.date().isoformat()}", radar_start, radar_end, gw)
     # One Wednesday editorial draft; existing due reports have priority.
     # Actual account-wide release spacing is a separate scheduler dependency.
     if not preview and event and local.weekday() == 2:

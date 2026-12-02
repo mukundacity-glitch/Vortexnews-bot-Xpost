@@ -10,7 +10,7 @@ from pathlib import Path
 import shutil
 
 from PIL import Image
-from src.central_scheduler import check_state, new_state, observe, plan
+from src.central_scheduler import ET, check_state, new_state, observe, plan
 from src.fpl_feed import fetch_analysis_snapshot, update_match_history, MATCH_HISTORY_PATH
 from src.market_odds import _utc
 from tools.press_early_preview import select_event, plan as press_plan, write_draft
@@ -84,6 +84,8 @@ def execute(jobs,state,root,handler,*,clock=now_utc,preview=False):
                 results.append({**job,"status":"missed_deadline_after_generation"})
                 continue
             receipt["generated_at"]=clock().isoformat()
+            if kind == "radar" and outcome is not None:
+                receipt["player_ids"] = outcome["player_ids"]
             results.append({**job,**receipt})
             if receipt["status"]=="generated":
                 produced[identity]={"key":job["key"],"hashes":receipt["hashes"]}
@@ -164,6 +166,12 @@ def handlers(snapshot, *, preview=False, state=None):
             render(report,directory/"availability.png")
             (directory/"caption.txt").write_text(caption(report),encoding="utf-8")
             (directory/"availability.audit.txt").write_text(audit_text(report),encoding="utf-8")
+        elif kind == "radar":
+            from src.player_radar import generate, recent_players
+
+            day = _utc(job["target"]).astimezone(ET).date()
+            excluded = recent_players(state, day) if state is not None else set()
+            return {"player_ids": generate(snapshot, gw, directory, exclude=excluded)}
         elif kind=="six_differentials":
             from src.six_differentials import generate
             generate(snapshot, gw, directory)
@@ -195,7 +203,9 @@ def main():
     parser.add_argument("--output-dir",type=Path,required=True)
     parser.add_argument("--state",type=Path,default=STATE_PATH)
     parser.add_argument("--preview",action="store_true")
-    parser.add_argument("--price-only", action="store_true", help="Run the dedicated price slot")
+    fixed_slot = parser.add_mutually_exclusive_group()
+    fixed_slot.add_argument("--price-only", action="store_true", help="Run the dedicated price slot")
+    fixed_slot.add_argument("--radar-only", action="store_true", help="Run the dedicated Radar slot")
     args=parser.parse_args()
     state=new_state() if args.preview else load_state(args.state)
     snapshot=fetch_analysis_snapshot()
@@ -204,8 +214,9 @@ def main():
         update_match_history(snapshot["bootstrap"],snapshot["fixtures"])
         observe(snapshot,state,now)
     jobs=plan(snapshot,state,now,preview=args.preview)
-    if args.price_only:
-        jobs = [job for job in jobs if job["kind"] == "price"]
+    if args.price_only or args.radar_only:
+        kind = "price" if args.price_only else "radar"
+        jobs = [job for job in jobs if job["kind"] == kind]
     results=execute(jobs,state,args.output_dir,handlers(snapshot,preview=args.preview,state=state),preview=args.preview)
     # Record the two planned release offsets, not any X publication.
     write_json(args.output_dir/"manifest.json",{"observed_at":now.isoformat(),"results":results,
