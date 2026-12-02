@@ -55,6 +55,24 @@ def test_no_stale_report_or_report_before_window(tmp_path):
     assert plan(bootstrap, fixtures, now, archive)["state"] == "no_fresh_team_news"
 
 
+def test_partial_club_coverage_can_anchor_at_estimated_release(tmp_path):
+    from tools.press_early_preview import release_target, select_event, write_draft
+
+    bootstrap, fixtures, now, _, archive = example(tmp_path)
+    assert plan(bootstrap, fixtures, now, archive)["press_release_eligible"] is True
+    bootstrap["elements"] = bootstrap["elements"][:1]
+    result = plan(bootstrap, fixtures, now, archive)
+    assert result["press_release_eligible"] is False
+    assert result["clubs_with_fresh_news"] == 1 and result["participating_clubs"] == 2
+    target = release_target(select_event(bootstrap, now))
+    assert not plan(bootstrap, fixtures, target-timedelta(seconds=1), archive)["press_release_eligible"]
+    result = plan(bootstrap, fixtures, target, archive)
+    assert result["press_release_eligible"] is True
+    assert result["conference_completion_verified"] is False
+    write_draft(result, tmp_path / "draft", target)
+    assert "1/2 clubs with updates." in (tmp_path / "draft" / "team_news.txt").read_text()
+
+
 def test_deadline_included_in_fingerprint(tmp_path):
     bootstrap, fixtures, now, deadline, archive = example(tmp_path)
     original = plan(bootstrap, fixtures, now, archive)

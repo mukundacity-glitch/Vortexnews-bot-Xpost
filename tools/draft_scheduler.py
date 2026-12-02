@@ -14,7 +14,7 @@ import sys
 
 from PIL import Image
 from src.availability_receipts import published_updates
-from src.central_scheduler import ET, check_state, coverage_ready, new_state, observe, plan
+from src.central_scheduler import ET, check_state, new_state, observe, plan
 from src.constants import POSTED_FILE
 from src.draft_release import DAILY_LIMIT, MIN_GAP, PRESS_OFFSETS, content_family, fingerprint, reserve
 from src.fpl_feed import fetch_analysis_snapshot, finalized_gameweek, update_match_history, MATCH_HISTORY_PATH
@@ -186,8 +186,7 @@ def handlers(snapshot, *, preview=False, state=None):
             if result["state"]!="ready" or str(result["gameweek"])!=str(gw):
                 raise ValueError("No verified current-cycle press data")
             write_draft(result,directory,current)
-            return {"press_report_verified": bool(any(result["columns"]))
-                    and coverage_ready(snapshot, event, current)}
+            return {"press_report_verified": result.get("press_release_eligible") is True}
         elif kind.startswith("projected_"):
             from src.rendering.projected_goals import caption, clean_sheet_cell, goals_cell, render
             rows,stamp=market(gw)

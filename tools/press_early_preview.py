@@ -56,6 +56,9 @@ def plan(bootstrap, fixtures, now, history_path=MATCH_HISTORY_PATH, *, lead_hour
     rows = [row for column in columns for row in column]
     if not rows:
         return {"state": "no_fresh_team_news", "gameweek": event["event_id"]}
+    participating = {match[side] for match in fixtures if str(match.get("event")) == event["event_id"]
+                     for side in ("team_h", "team_a")}
+    covered = {row["team_id"] for row in rows}
     signature = [{"id": row["id"], "status": row["status"], "news": row["news"],
                   "chance": row["chance"], "opponents": row["opponents"],
                   "updated": row["updated"].isoformat()} for row in sorted(rows, key=lambda r: r["id"])]
@@ -64,6 +67,8 @@ def plan(bootstrap, fixtures, now, history_path=MATCH_HISTORY_PATH, *, lead_hour
     return {"state": "ready", "gameweek": event["event_id"], "deadline": event["deadline"],
             "cutoff": cutoff, "columns": columns, "fingerprint": fingerprint,
             "cycle_key": event["cycle_key"], "release_target": target.isoformat(),
+            "clubs_with_fresh_news": len(covered), "participating_clubs": len(participating),
+            "press_release_eligible": now >= target or participating <= covered,
             "conference_completion_verified": False, "source": "Official FPL API"}
 
 
@@ -79,8 +84,11 @@ def write_draft(result, output_dir, now):
         rows = tuple(column[page*ROWS_PER_COLUMN:(page+1)*ROWS_PER_COLUMN] for column in columns)
         render_press_preview(event, rows, now, output_dir / f"team_news_{page+1:02d}.png",
                              team_news_only=True, page=f"{page+1}/{count}")
+    coverage = ""
+    if result.get("participating_clubs"):
+        coverage = f"{result['clubs_with_fresh_news']}/{result['participating_clubs']} clubs with updates. "
     caption = (f"GW{event['event_id']} PRE-DEADLINE TEAM NEWS | "
-               f"{sum(map(len, columns))} fresh FPL player updates. "
+               f"{sum(map(len, columns))} fresh FPL player updates. {coverage}"
                "Official FPL API; conference completion not confirmed. #FPL #FPLVortex")
     (output_dir / "team_news.txt").write_text(caption + "\n", encoding="utf-8")
     (output_dir / "status.json").write_text(json.dumps(result, default=str, indent=2), encoding="utf-8")
