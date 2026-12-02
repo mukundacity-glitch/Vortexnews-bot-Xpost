@@ -32,7 +32,8 @@ def test_post_completion_and_28h_slots():
     snapshot=fixture()
     observe(snapshot,state,NOW-timedelta(hours=6))
     kinds=[j["kind"] for j in plan(snapshot,state,NOW)]
-    assert all(k in kinds for k in ("availability_after","availability_28h","projected_after","xgi"))
+    assert all(k in kinds for k in ("availability_after","availability_28h","projected_after"))
+    assert "xgi" not in kinds
     assert len(state["observed_finished"])==1
     observe(snapshot,state,NOW)
     assert list(state["observed_finished"].values())==[(NOW-timedelta(hours=6)).isoformat()]
@@ -69,28 +70,6 @@ def test_simultaneous_editions_coalesce(tmp_path):
         Image.new("RGB",(400,400),"white").save(directory/"graphic.png")
         (directory/"caption.txt").write_text("Verified draft")
     assert [r["status"] for r in execute(jobs,state,tmp_path,handler,clock=lambda:NOW)]==["generated","coalesced"]
-
-
-def test_xgi_review_completed_snapshot_and_chart(tmp_path,monkeypatch):
-    from src.xgi_review import completed_event,build,caption
-    from src.rendering import xgi_review
-    snapshot=fixture()
-    bootstrap=snapshot["bootstrap"]
-    bootstrap["teams"]=[{"id":1,"short_name":"ONE"},{"id":2,"short_name":"TWO"}]
-    bootstrap["elements"]=[{"id":i,"team":1,"web_name":f"Player {i}","code":i,"minutes":400,
-        "expected_goal_involvements":str(i),"goals_scored":i,"assists":1} for i in range(1,3)]
-    completed=completed_event(bootstrap,snapshot["fixtures"])
-    assert completed["id"]==13
-    data=build(bootstrap,completed,{"top_n":2})
-    assert data["rows"][0]["delta"]==1
-    monkeypatch.setattr(xgi_review,"official_portrait",lambda code:Image.new("RGBA",(90,110),"navy"))
-    out=xgi_review.render(data,bootstrap,NOW.isoformat(),"America/New_York",tmp_path)
-    with Image.open(out) as im:
-        assert im.size==(3840,2160)
-        im.verify()
-    assert "FPL" in caption(data)
-    snapshot["fixtures"][1]["started"]=True
-    assert completed_event(bootstrap,snapshot["fixtures"]) is None
 
 
 def test_only_one_price_slot_at_1930_eastern_in_summer_and_winter():

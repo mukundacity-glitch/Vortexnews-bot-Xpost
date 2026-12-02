@@ -6,8 +6,9 @@ This workflow replaces separate automatic press and daily Task 2 schedules. It h
 - Press: one consolidated official team-news edition at the estimated UK conference-completion window, no later than 2.5 hours before the FPL deadline where Actions runs on time. Complete fresh FPL news coverage can trigger earlier. The API cannot verify conference completion.
 - Projected goals and Players to Consider: immediately prepare the drafts after press; independent retries if press fails. Future publication offsets are 20 and 40 minutes.
 - Availability: one hour after observed official completion, and 28 hours before next FPL deadline, coalescing simultaneous editions.
-- Projected goals after gameweek: four hours after observed official completion. xGI review: five hours after, only with a valid completed-gameweek season snapshot.
-- Prices: daily at 7 PM Eastern, DST-aware, with catch-up at next tick.
+- Projected goals after gameweek: four hours after observed official completion.
+- Confirmed Price Changes: daily at 7:30 PM Eastern. The first verified run records a baseline. Later runs draft only confirmed differences in official prices.
+- Six Differentials: Wednesday at 2:45 PM Eastern, with the official deadline and existing reservations taking priority.
 - Official match archive, price observations and successful draft receipts persist in Git. Historical X ledger is not changed.
 - Same GitHub concurrency group as the existing availability monitor prevents overlapping scheduled runners. GitHub scheduling is best effort: delayed or unavailable runners can still miss a deadline, and unavailable source data blocks only the affected report. No X posting is attempted.
 - Expert Consensus requires an authorized actual expert dataset, which official FPL does not contain. No invented expert votes. This is a remaining data blocker.
