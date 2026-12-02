@@ -10,7 +10,6 @@ from pathlib import Path
 import secrets
 import subprocess
 import sys
-import tempfile
 import urllib.parse
 import urllib.request
 import urllib.error
@@ -31,11 +30,10 @@ def request(url, headers, form=None):
     except (OSError, ValueError):
         raise SystemExit("X request failed. Check connectivity and try again.")
 
-def main():
+def begin():
     client_id = getpass.getpass("OAuth 2.0 Client ID (hidden): ").strip()
-    client_secret = getpass.getpass("OAuth 2.0 Client Secret (hidden): ").strip()
-    if not client_id or not client_secret:
-        raise SystemExit("Both values are required.")
+    if not client_id:
+        raise SystemExit("Client ID is required.")
     verifier = secrets.token_urlsafe(64)
     state = secrets.token_urlsafe(32)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
@@ -44,26 +42,37 @@ def main():
         "scope": SCOPES, "state": state, "code_challenge": challenge,
         "code_challenge_method": "S256",
     })
+    folder = Path.home() / ".fpl-vortex-oauth"
+    folder.mkdir(mode=0o700, exist_ok=True)
+    folder.chmod(0o700)
+    pending = folder / "pending.json"
+    # Store only the short-lived PKCE transaction, not the client secret.
+    temp = folder / ("pending-" + secrets.token_hex(8) + ".tmp")
+    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as stream:
+        json.dump({"client_id": client_id, "verifier": verifier, "state": state}, stream)
+    temp.replace(pending)
     print("\nOpen this link in a browser signed into @FPLVORTEXM:\n" + url, flush=True)
-    print("\nAfter approval, localhost may fail to load. Immediately copy the FULL address from the browser and paste below.")
-    # A private, temporary Markdown page avoids selecting a wrapped terminal URL on phones.
-    if "--mobile" in sys.argv:
-        with tempfile.TemporaryDirectory(prefix="fpl-x-auth-") as private:
-            page = Path(private) / "Authorize-X.md"
-            page.write_text("# FPL Vortex X authorization\n\n"
-                            "[Tap here to authorize your X account](" + url + ")\n\n"
-                            "After approval, copy the full localhost redirect address and return to the terminal.\n",
-                            encoding="utf-8")
-            page.chmod(0o600)
-            try:
-                subprocess.run(["code", str(page)], timeout=10, check=True,
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                print("In the opened Authorize-X.md editor, open Markdown preview and tap the authorization link.", flush=True)
-            except (OSError, subprocess.SubprocessError):
-                print("Open this temporary Markdown file in the editor: " + str(page), flush=True)
-            callback = urllib.parse.urlsplit(getpass.getpass("Redirect URL (hidden): ").strip())
-    else:
-        callback = urllib.parse.urlsplit(getpass.getpass("Redirect URL (hidden): ").strip())
+    print("\nTransaction saved. Run python /tmp/authorize_x.py --finish in the terminal BEFORE approving X, then follow the prompts.")
+
+def main():
+    if "--begin" in sys.argv:
+        begin()
+        return
+    pending = Path.home() / ".fpl-vortex-oauth" / "pending.json"
+    if "--finish" not in sys.argv:
+        raise SystemExit("Run with --begin first, then --finish.")
+    if not pending.is_file():
+        raise SystemExit("No pending transaction. Run --begin first.")
+    transaction = json.loads(pending.read_text())
+    client_id = transaction["client_id"]
+    verifier = transaction["verifier"]
+    state = transaction["state"]
+    client_secret = getpass.getpass("OAuth 2.0 Client Secret (hidden): ").strip()
+    if not client_secret:
+        raise SystemExit("Client Secret is required.")
+    print("Approve the app in your browser, then copy the entire localhost URL.")
+    callback = urllib.parse.urlsplit(getpass.getpass("Redirect URL (hidden): ").strip())
     if (callback.scheme, callback.netloc, callback.path) != ("http", "localhost:8080", "/callback"):
         raise SystemExit("Unexpected callback URL. Check the registered callback.")
     query = urllib.parse.parse_qs(callback.query)
@@ -74,6 +83,7 @@ def main():
         "Authorization": "Basic " + basic, "Content-Type": "application/x-www-form-urlencoded"
     }, {"grant_type": "authorization_code", "code": query["code"][0],
         "redirect_uri": CALLBACK, "code_verifier": verifier})
+    pending.unlink(missing_ok=True)
     if not tokens.get("refresh_token") or not tokens.get("access_token"):
         raise SystemExit("Required user tokens missing; authorization incomplete.")
     # Keep recovery material outside the checkout, with owner-only permissions.
