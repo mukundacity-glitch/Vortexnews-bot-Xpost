@@ -83,3 +83,18 @@ def test_white_and_gold_board_renders_doubles_and_role_stats(tmp_path, monkeypat
         assert graphic.size == (1920, 1080)
         assert graphic.getpixel((0, 0)) == (255, 255, 255)
     assert list(tmp_path.iterdir()) == [output]
+
+
+def test_pending_press_retry_does_not_starve_wednesday_editorial():
+    data = fixture()
+    data["bootstrap"]["events"][-1]["deadline_time"] = "2026-12-03T11:00:00Z"
+    now = datetime(2026, 12, 2, 19, 45, tzinfo=timezone.utc)
+    state = new_state()
+    jobs = plan(data, state, now)
+    press = next(j for j in jobs if j["kind"] == "press")
+    for j in jobs:
+        if j["kind"] != "press":
+            state["done"][j["key"]] = {}
+    assert not any(j["kind"] == "six_differentials" for j in plan(data, state, now))
+    state["pending"] = {press["key"]: {**press, "last_error": "ValueError"}}
+    assert [j["kind"] for j in plan(data, state, now)] == ["press", "six_differentials"]
