@@ -8,7 +8,8 @@ from tools.press_early_preview import select_event, release_target
 
 ET = ZoneInfo("America/New_York")
 PREDEADLINE = ("press", "projected_pre", "players")
-ALL = (*PREDEADLINE, "availability_after", "availability_28h", "projected_after", "manager_review", "price", "radar", "six_differentials")
+WILDCARD_DELAY = timedelta(hours=36)
+ALL = (*PREDEADLINE, "availability_after", "availability_28h", "projected_after", "manager_review", "wildcard", "price", "radar", "six_differentials")
 
 
 def new_state():
@@ -64,6 +65,16 @@ def coverage_ready(snapshot, event, now):
     return bool(clubs) and clubs <= covered
 
 
+def wildcard_source_due(state, now):
+    """Check the prior observed finish before downloading the read-only renderer."""
+    observed = state["observed_finished"]
+    if not observed:
+        return False
+    season, completed = max((key.rsplit(":", 1)[0], int(key.rsplit(":", 1)[1])) for key in observed)
+    target = _utc(observed[f"{season}:{completed}"]) + WILDCARD_DELAY
+    return target <= now and f"{season}:gw{completed+1}:wildcard" not in state["done"]
+
+
 def plan(snapshot, state, now, *, preview=False):
     check_state(state)
     event = select_event(snapshot["bootstrap"], now)
@@ -91,6 +102,7 @@ def plan(snapshot, state, now, *, preview=False):
                     finished+timedelta(hours=1),cutoff,gw)
                 add("projected_after",f"{season}:gw{gw}:projected_after",
                     finished+timedelta(hours=4),cutoff,gw)
+                add("wildcard", f"{season}:gw{gw}:wildcard", finished+WILDCARD_DELAY, cutoff, gw)
             add("availability_28h",f"{season}:gw{gw}:availability_28h",
                 max(event["previous"],cutoff-timedelta(hours=28)),cutoff,gw)
     if not preview:
