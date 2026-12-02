@@ -10,7 +10,7 @@ permissions:
   contents: read
 jobs:
   plan:
-    if: github.ref == 'refs/heads/main' && inputs.share_preview
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -26,8 +26,14 @@ jobs:
         env:
           FPL_MANAGER_ID: ${{ vars.FPL_MANAGER_ID || '145784' }}
           FPL_SESSION_COOKIE: ${{ secrets.FPL_SESSION_COOKIE }}
-        run: python -m src.manager_plan --output-dir artifacts/manager-plan
+        run: |
+          if [[ "${{ inputs.share_preview }}" == "true" ]]; then
+            python -m src.manager_plan --output-dir artifacts/manager-plan
+          else
+            python -m src.manager_plan --verify-only
+          fi
       - uses: actions/upload-artifact@v4
+        if: inputs.share_preview
         with:
           name: manager-plan-preview
           path: artifacts/manager-plan/

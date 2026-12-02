@@ -7,7 +7,7 @@ import re
 
 from PIL import Image
 from src.central_scheduler import ET
-from src.draft_release import DAILY_LIMIT, MIN_GAP
+from src.draft_release import DAILY_LIMIT, MIN_GAP, content_family
 from src.market_odds import _utc
 
 SIZES = {
@@ -37,11 +37,15 @@ def audit(root):
         raise ValueError("Missing, unknown or duplicate integrated draft")
     slots = []
     checked = set()
+    directories = set()
     for row in rows:
         kind, key = row["kind"], row["key"]
         if not re.fullmatch(r"[A-Za-z0-9:_-]+", key):
             raise ValueError("Unsafe draft key")
         directory = root / key.replace(":", "-")
+        if directory in directories:
+            raise ValueError("Distinct draft keys use the same artifact directory")
+        directories.add(directory)
         status = row["status"]
         if row.get("release_status") == "reserved":
             slots.append(_utc(row["scheduled_for"]))
@@ -51,7 +55,14 @@ def audit(root):
             continue
         if status == "coalesced":
             parent = by_key.get(row.get("same_as"))
-            if not parent or parent["status"] != "generated" or parent["gameweek"] != row["gameweek"] or parent["hashes"] != row["hashes"] or SIZES[parent["kind"]] != SIZES[kind]:
+            if (
+                not parent
+                or parent["status"] != "generated"
+                or parent["gameweek"] != row["gameweek"]
+                or parent["hashes"] != row["hashes"]
+                or content_family(parent["kind"]) != content_family(kind)
+                or SIZES[parent["kind"]] != SIZES[kind]
+            ):
                 raise ValueError("Coalesced receipt does not match its source")
             continue
         if status != "generated":

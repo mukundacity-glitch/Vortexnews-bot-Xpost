@@ -1,5 +1,6 @@
 import hashlib
 import json
+import shutil
 
 from PIL import Image
 import pytest
@@ -67,3 +68,33 @@ def test_spacing_violation_fails(tmp_path):
     write_manifest(tmp_path, manifest)
     with pytest.raises(ValueError, match="spacing"):
         audit(tmp_path)
+
+
+def test_distinct_keys_must_use_distinct_directories(tmp_path):
+    manifest = preview(tmp_path)
+    press = next(row for row in manifest["results"] if row["kind"] == "press")
+    players = next(row for row in manifest["results"] if row["kind"] == "players")
+    shutil.rmtree(tmp_path / players["key"].replace(":", "-"))
+    players.update(key=press["key"].replace(":", "-"), hashes=press["hashes"])
+    write_manifest(tmp_path, manifest)
+    with pytest.raises(ValueError, match="same artifact directory"):
+        audit(tmp_path)
+
+
+@pytest.mark.parametrize(("source", "target", "valid"), [
+    ("projected_pre", "projected_after", True),
+    ("availability_after", "availability_28h", True),
+    ("press", "players", False),
+])
+def test_coalescing_requires_same_content_family(tmp_path, source, target, valid):
+    manifest = preview(tmp_path)
+    parent = next(row for row in manifest["results"] if row["kind"] == source)
+    row = next(row for row in manifest["results"] if row["kind"] == target)
+    shutil.rmtree(tmp_path / row["key"].replace(":", "-"))
+    row.update(status="coalesced", same_as=parent["key"], hashes=parent["hashes"])
+    write_manifest(tmp_path, manifest)
+    if valid:
+        assert audit(tmp_path)["files_verified"] == 18
+    else:
+        with pytest.raises(ValueError, match="Coalesced receipt"):
+            audit(tmp_path)
