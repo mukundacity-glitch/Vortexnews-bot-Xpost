@@ -28,6 +28,7 @@ from src import direction as _direction
 from src.verifier import reset_x_search_health, x_search_health
 from src.rejection_log import log_rejection
 from src.x_delivery import UnconfirmedPostError, create_tweet_confirmed
+from src.availability_receipts import published_updates, update_id
 from src.verification import (
     RuntimeUnavailable as V2RuntimeUnavailable,
     VerificationDecision as V2VerificationDecision,
@@ -365,6 +366,8 @@ def resync_dedup_state_from_origin(data: dict) -> dict:
 
     if not isinstance(fresh.get("stories", {}), dict):
         raise DedupStateUnavailableError("remote dedup stories field is malformed")
+    if not isinstance(fresh.get("published_fpl_updates", {}), dict):
+        raise DedupStateUnavailableError("remote official FPL receipts are malformed")
     for key in (
         "posted_ids", "posted_hashes", "posted_headlines",
         "posted_v2_fingerprints", "posted_v2_fact_signatures",
@@ -388,6 +391,7 @@ def resync_dedup_state_from_origin(data: dict) -> dict:
         existing.update(fresh.get(key, []))
         data[key] = list(existing)
     data.setdefault("stories", {})
+    data.setdefault("published_fpl_updates", {}).update(fresh.get("published_fpl_updates", {}))
     for story_key, story_val in fresh.get("stories", {}).items():
         prev = data["stories"].get(story_key)
         if prev is None or story_val.get("last_updated", "") >= prev.get("last_updated", ""):
@@ -1736,6 +1740,8 @@ def record_posted(item, data):
         data["stories"][item["key"]].update({
             "x_post_id": item["x_post_id"], "x_post_url": item["x_post_url"],
         })
+        if item.get("fpl_update_id"):
+            data.setdefault("published_fpl_updates", {})[item["fpl_update_id"]] = item["x_post_id"]
     record_content_dedup(item, data)
     increment_daily(data)
     save_data(data)
@@ -1832,6 +1838,10 @@ async def post_item(post_client, item, data):
     except DedupStateUnavailableError as exc:
         # Never post against a stale or unverifiable duplicate ledger.
         raise XBackoffError("dedup_state_unavailable", exc) from exc
+
+    if item.get("fpl_update_id") in published_updates(data):
+        print(f"  POST BLOCKED (official_fpl_update_already_published): {item.get('player')!r}")
+        return False
 
     dup, dreason = is_duplicate_content(item, data)
     if dup:
@@ -2030,11 +2040,9 @@ def fetch_fpl_injury_news(fpl_data) -> list:
         # Stable identity uses the complete normalised FPL news text and
         # availability state. Repeated polling of unchanged API news therefore
         # cannot create a new post; a genuinely changed FPL update can.
-        stable_news = " ".join(news_text.casefold().split())
-        fingerprint = hashlib.sha256(
-            f"{el['id']}|{status}|{chance}|{stable_news}".encode("utf-8")
-        ).hexdigest()
-        tid = "fpl_" + fingerprint[:24]
+        tid = update_id(el)
+        if tid is None:
+            continue
         text = f"{player_full}: {news_text}"
         out.append({
             "id": tid,
@@ -2043,6 +2051,7 @@ def fetch_fpl_injury_news(fpl_data) -> list:
             "created_at": news_added or None,
             "username": "officialfpl",
             "_fpl_pre_built": {
+                "fpl_update_id": tid,
                 "player": player_full,
                 "display_name": player_full,
                 "verified_player_code": el.get("code"),
@@ -2314,10 +2323,11 @@ async def scrape(data, fpl=None, verification_runtime=None):
     decisions = Counter()
     failed_gates = Counter()
     ready_sources = Counter()
+    confirmed_updates = published_updates(data)
 
     for source_item in items:
         item_id = source_item["id"]
-        if item_id in data.get("posted_ids", []):
+        if item_id in data.get("posted_ids", []) or item_id in confirmed_updates:
             outcomes["already_posted_item"] += 1
             continue
 

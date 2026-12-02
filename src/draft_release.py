@@ -37,6 +37,8 @@ def reserve(job, receipts, ready_at, content_key):
             return {"release_status": "awaiting_verified_press_report"}
         if desired != _utc(anchor) + timedelta(minutes=PRESS_OFFSETS[kind]):
             return {"release_status": "invalid_protected_offset"}
+        if ready_at > desired:
+            return {"release_status": "slot_expired"}
         candidate = desired
     else:
         candidate = max(desired, ready_at)

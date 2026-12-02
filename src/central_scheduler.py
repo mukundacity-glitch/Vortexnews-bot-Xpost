@@ -93,7 +93,10 @@ def plan(snapshot, state, now, *, preview=False):
     season = _season(snapshot)
     jobs = []
     def add(kind, key, target, cutoff, gw):
-        if preview or (target <= now and (cutoff is None or now < cutoff) and key not in state["done"]):
+        prior_receipt = state["done"].get(key, {})
+        waiting_for_press = kind in PREDEADLINE and prior_receipt.get("release_status") == "awaiting_verified_press_report"
+        if preview or (target <= now and (cutoff is None or now < cutoff)
+                       and (key not in state["done"] or waiting_for_press)):
             jobs.append({"kind": kind, "key": key, "gameweek": gw,
                          "target": target.isoformat(), "cutoff": cutoff.isoformat() if cutoff else None})
     if event:
@@ -161,8 +164,12 @@ def plan(snapshot, state, now, *, preview=False):
         # A previously failed team-news attempt must not starve the Wednesday
         # editorial slot for the rest of the window. Keep retrying it, and
         # preserve priority for new press jobs and every other due report.
-        blocking = [job for job in jobs if not (job["kind"] == "press"
-                    and job["key"] in state.get("pending", {}))]
+        pending = state.get("pending", {})
+        blocking = [job for job in jobs if not (
+            (job["kind"] == "press" and job["key"] in pending)
+            or (job["kind"] in PREDEADLINE
+                and pending.get(job["key"], {}).get("last_error") == "awaiting_verified_press_report")
+        )]
         if not blocking and clear:
             add("six_differentials", key, start, end, gw)
     # Pre-deadline reports win resource contention. The same image may serve two

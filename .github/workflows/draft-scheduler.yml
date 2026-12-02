@@ -17,6 +17,7 @@ on:
       - 'tools/audit_draft_artifacts.py'
       - 'tests/test_audit_draft_artifacts.py'
       - 'src/draft_release.py'
+      - 'src/availability_receipts.py'
       - 'tests/test_draft_release.py'
       - 'src/six_differentials.py'
       - 'src/player_radar.py'
@@ -46,6 +47,8 @@ jobs:
     timeout-minutes: 18
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'schedule' && 'main' || github.ref }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'

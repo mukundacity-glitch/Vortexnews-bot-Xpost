@@ -13,7 +13,9 @@ import subprocess
 import sys
 
 from PIL import Image
-from src.central_scheduler import ET, check_state, new_state, observe, plan
+from src.availability_receipts import published_updates
+from src.central_scheduler import ET, check_state, coverage_ready, new_state, observe, plan
+from src.constants import POSTED_FILE
 from src.draft_release import DAILY_LIMIT, MIN_GAP, PRESS_OFFSETS, content_family, fingerprint, reserve
 from src.fpl_feed import fetch_analysis_snapshot, finalized_gameweek, update_match_history, MATCH_HISTORY_PATH
 from src.market_odds import _utc
@@ -75,6 +77,14 @@ def execute(jobs,state,root,handler,*,clock=now_utc,preview=False):
     release_receipts = list(state["done"].values())
     for job in jobs:
         kind=job["kind"]
+        if kind in {"projected_pre", "players"} and not preview:
+            press_key = job["key"].rsplit(":", 1)[0] + ":press"
+            anchor = state["done"].get(press_key, {}).get("verified_press_report_at")
+            if anchor:
+                target_time = _utc(anchor) + timedelta(minutes=PRESS_OFFSETS[kind])
+                job = {**job, "target": target_time.isoformat(), "verified_press_report_at": anchor}
+            elif state.get("pending", {}).get(job["key"], {}).get("last_error") == "awaiting_verified_press_report":
+                continue
         deadline = _utc(job["cutoff"]) if job["cutoff"] else None
         if not preview and deadline is not None and clock() >= deadline:
             record_missed(state, job, clock(), "missed_deadline")
@@ -94,6 +104,8 @@ def execute(jobs,state,root,handler,*,clock=now_utc,preview=False):
                 outcome = handler(job, target)
                 if kind == "price" and outcome is not None and not outcome["changed"]:
                     receipt = {"status": "unchanged" if outcome["comparable"] else "baseline_recorded"}
+                elif outcome and outcome.get("already_published"):
+                    receipt = {"status": "unchanged", "release_status": "duplicate_content"}
                 else:
                     hashes = validate(target)
                     receipt = {"status": "generated", "hashes": hashes}
@@ -107,10 +119,15 @@ def execute(jobs,state,root,handler,*,clock=now_utc,preview=False):
                 continue
             receipt["generated_at"] = checked.isoformat()
             if receipt["status"] == "generated":
+                if kind == "press" and not preview and outcome and outcome.get("press_report_verified"):
+                    anchor = checked.isoformat()
+                    job = {**job, "target": anchor, "verified_press_report_at": anchor}
                 facts = outcome.get("facts", receipt["hashes"]) if outcome is not None else receipt["hashes"]
                 content_key = fingerprint(family, job["gameweek"], facts)
                 receipt["content_key"] = content_key
                 receipt.update(reserve(job, release_receipts, checked, content_key))
+                if kind == "press" and receipt["release_status"] == "reserved":
+                    receipt["verified_press_report_at"] = job["verified_press_report_at"]
                 release_receipts.append(receipt)
             if kind == "radar" and outcome is not None:
                 receipt["player_ids"] = outcome["player_ids"]
@@ -120,8 +137,13 @@ def execute(jobs,state,root,handler,*,clock=now_utc,preview=False):
             if not preview:
                 if kind == "price" and outcome is not None:
                     state["official_price"] = outcome["observation"]
-                state["done"][job["key"]]=receipt
-                state.get("pending", {}).pop(job["key"], None)
+                if receipt.get("release_status") == "awaiting_verified_press_report":
+                    state.setdefault("pending", {})[job["key"]] = {
+                        **job, "last_error": "awaiting_verified_press_report",
+                    }
+                else:
+                    state["done"][job["key"]]=receipt
+                    state.get("pending", {}).pop(job["key"], None)
         except Exception as exc:
             # Do not expose API keys or private request URLs in logs.
             error_type = type(exc).__name__
@@ -164,6 +186,8 @@ def handlers(snapshot, *, preview=False, state=None):
             if result["state"]!="ready" or str(result["gameweek"])!=str(gw):
                 raise ValueError("No verified current-cycle press data")
             write_draft(result,directory,current)
+            return {"press_report_verified": bool(any(result["columns"]))
+                    and coverage_ready(snapshot, event, current)}
         elif kind.startswith("projected_"):
             from src.rendering.projected_goals import caption, clean_sheet_cell, goals_cell, render
             rows,stamp=market(gw)
@@ -201,7 +225,10 @@ def handlers(snapshot, *, preview=False, state=None):
         elif kind.startswith("availability_"):
             from src.availability_roundup import build_roundup,caption,audit_text
             from src.rendering.availability_roundup import render
-            report=build_roundup(chosen,current)
+            excluded = published_updates(json.loads(POSTED_FILE.read_text(encoding="utf-8"))) if not preview else ()
+            report=build_roundup(chosen,current,exclude_updates=excluded)
+            if not any(report["rows"].values()):
+                return {"already_published": True}
             render(report,directory/"availability.png")
             (directory/"caption.txt").write_text(caption(report),encoding="utf-8")
             (directory/"availability.audit.txt").write_text(audit_text(report),encoding="utf-8")

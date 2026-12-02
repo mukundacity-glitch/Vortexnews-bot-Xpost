@@ -24,8 +24,17 @@ Scheduled receipts reserve up to seven draft release slots per Eastern date. Res
 at least 20 minutes apart across midnight and daylight-saving changes. Identical availability
 and projected-goal facts share a release slot even when they are rendered on different runs.
 Conflicts are recorded on the draft receipt. A confirmed press-report timestamp is required before
-reserving the protected press sequence. Failed drafts remain eligible for retry until their
+reserving the protected press sequence. The scheduler records this timestamp when the official FPL
+news covers every participating club and the team-news artifact passes validation. This verifies
+the team-news draft. Conference completion itself is still unconfirmed. Drafts without a timestamp
+remain on hold. A downstream draft that misses its offset cannot reserve a past slot.
+Failed drafts remain eligible for retry until their
 official cutoff. Expired retries are recorded separately from successful drafts.
+
+Breaking injury and suspension alerts record the official FPL update identity only after X returns a
+post ID. The scheduled roundup uses the latest committed receipts to omit matching updates.
+Changed official updates and likely-starter picks remain eligible. Older alerts without update
+receipts cannot be matched automatically.
 
 Run the Central FPL draft scheduler manually with **full_preview** to render the implemented
 reports together. It uses official player and fixture data, the configured market input, and
