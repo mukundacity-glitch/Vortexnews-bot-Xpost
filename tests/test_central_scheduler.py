@@ -88,8 +88,9 @@ def test_failed_press_does_not_block_other_drafts(tmp_path):
         (directory/"caption.txt").write_text("Verified draft")
     results=execute(jobs,state,tmp_path,handler,clock=lambda:NOW)
     assert [r["status"] for r in results]==["retry_required","generated","generated"]
-    assert jobs[0]["key"] not in state["done"]
-    assert jobs[1]["key"] in state["done"] and jobs[2]["key"] in state["done"]
+    assert not state["done"]
+    assert all(state["pending"][job["key"]]["last_error"] == "awaiting_verified_press_report"
+               for job in jobs[1:])
 
 
 def test_official_news_can_trigger_earlier_than_estimate():

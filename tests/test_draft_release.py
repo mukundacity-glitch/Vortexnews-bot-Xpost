@@ -47,8 +47,50 @@ def test_press_sequence_requires_verified_anchor_and_keeps_exact_offsets():
     projected = job("projected_pre", later)
     projected["verified_press_report_at"] = SLOT.isoformat()
     assert reserve(projected, [reserved(SLOT)], later, "projection")["scheduled_for"] == later.isoformat()
+    assert reserve(projected, [reserved(SLOT)], later+timedelta(seconds=1), "projection")[
+        "release_status"] == "slot_expired"
     projected["target"] = (later+timedelta(minutes=1)).isoformat()
     assert reserve(projected, [reserved(SLOT)], later, "projection")["release_status"] == "invalid_protected_offset"
+
+
+def test_complete_press_report_anchors_both_followups_without_moving_offsets(tmp_path):
+    state = new_state()
+    cutoff = SLOT + timedelta(hours=2)
+    jobs = [job(kind, SLOT, key=f"season:gw14:{kind}", cutoff=cutoff)
+            for kind in ("press", "projected_pre", "players")]
+    complete = False
+
+    def render(item, directory):
+        Image.new("RGB", (400, 400), "white").save(directory / "report.png")
+        (directory / "caption.txt").write_text(item["kind"])
+        return {"press_report_verified": complete}
+
+    partial = execute(jobs, state, tmp_path / "partial", render, clock=lambda: SLOT)
+    assert all(row["release_status"] == "awaiting_verified_press_report" for row in partial)
+    assert not state["done"]
+    complete = True
+    verified_at = SLOT + timedelta(minutes=20)
+    results = execute(jobs, state, tmp_path / "complete", render, clock=lambda: verified_at)
+    assert [row["scheduled_for"] for row in results] == [
+        (verified_at + timedelta(minutes=offset)).isoformat() for offset in (0, 20, 40)
+    ]
+    assert state["done"][jobs[0]["key"]]["verified_press_report_at"] == verified_at.isoformat()
+    assert not state["pending"]
+    assert all("verified_press_report_at" not in row for row in jobs)
+
+
+def test_preview_does_not_create_a_press_release_anchor(tmp_path):
+    state = new_state()
+    candidate = job("press", SLOT, key="season:gw14:press")
+
+    def render(item, directory):
+        Image.new("RGB", (400, 400), "white").save(directory / "report.png")
+        (directory / "caption.txt").write_text(item["kind"])
+        return {"press_report_verified": True}
+
+    receipt, = execute([candidate], state, tmp_path, render, clock=lambda: SLOT, preview=True)
+    assert receipt["release_status"] == "awaiting_verified_press_report"
+    assert not state["done"]
 
 
 def test_same_two_edition_facts_cannot_reserve_two_slots_across_runs(tmp_path):

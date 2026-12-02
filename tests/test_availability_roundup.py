@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 
 from PIL import Image
 
+from src.availability_receipts import published_updates, update_id
 from src.availability_roundup import audit_text, build_roundup, caption
 from src.rendering.availability_roundup import render
 
@@ -55,5 +56,20 @@ def test_roundup_uses_recent_flags_and_confirmed_minutes(tmp_path):
     render(report, output)
     with Image.open(output) as image:
         assert image.size == (1920, 1080) and image.getpixel((0, 0)) == (255, 255, 255)
+
+
+def test_roundup_omits_only_identical_official_updates_confirmed_on_x():
+    data = snapshot()
+    injury, suspension, doubt = data["bootstrap"]["elements"][:3]
+    ledger = {"published_fpl_updates": {
+        update_id(injury): "12345", update_id(suspension): None, update_id(doubt): "67890",
+    }}
+    doubt["news"] = "New official update after a fitness test"
+    report = build_roundup(data, NOW, history_loader=history,
+                           portrait_loader=lambda code: Image.new("RGBA", (110, 140), "navy"),
+                           exclude_updates=published_updates(ledger))
+    assert {key: [row["player"]["id"] for row in rows] for key, rows in report["rows"].items()} == {
+        "i": [], "s": [2], "d": [3], "likely": [4],
+    }
 
 

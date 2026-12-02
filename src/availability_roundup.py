@@ -9,6 +9,7 @@ from PIL import Image
 import requests
 
 from src.fpl_feed import fetch_analysis_snapshot
+from src.availability_receipts import update_id
 from src.market_odds import _utc
 
 FPL_HISTORY = "https://fantasy.premierleague.com/api/element-summary/{}/"
@@ -92,7 +93,8 @@ def _history_minutes(player, club_fixtures, rows):
     return sum(minutes) if sum(minutes) >= 240 else None
 
 
-def build_roundup(snapshot, now, *, history_loader=official_history, portrait_loader=official_portrait):
+def build_roundup(snapshot, now, *, history_loader=official_history, portrait_loader=official_portrait,
+                  exclude_updates=()):
     """Rank recent flags and verified likely starters by official FPL ownership."""
     bootstrap = snapshot["bootstrap"]
     clubs = {team["id"]: team for team in bootstrap["teams"]}
@@ -110,6 +112,7 @@ def build_roundup(snapshot, now, *, history_loader=official_history, portrait_lo
         for club in (fixture["team_h"], fixture["team_a"]):
             clubs_recent.setdefault(club, []).append(fixture)
     candidates = {key: [] for key in LIMITS}
+    suppressed = False
     for player in bootstrap["elements"]:
         club, status = player["team"], player.get("status")
         fixtures = upcoming.get(club, [])
@@ -131,7 +134,10 @@ def build_roundup(snapshot, now, *, history_loader=official_history, portrait_lo
             except (TypeError, ValueError):
                 continue
             if news and cutoff <= updated <= now:
-                candidates[status].append({**row, "news": news, "updated": updated})
+                if update_id(player) in exclude_updates:
+                    suppressed = True
+                else:
+                    candidates[status].append({**row, "news": news, "updated": updated})
         elif (status == "a" and player.get("chance_of_playing_next_round") in (None, 100)
               and not player.get("news") and player.get("minutes", 0) >= 240):
             candidates["likely"].append(row)
@@ -164,7 +170,7 @@ def build_roundup(snapshot, now, *, history_loader=official_history, portrait_lo
             if candidates[status] and not selected and status != "likely":
                 raise ValueError(f"No official portraits available for {STATUS[status].lower()} players")
             result[status] = selected[:limit]
-    if not any(result.values()):
+    if not any(result.values()) and not suppressed:
         raise ValueError("No verified availability rows")
     return {"gameweek": gw, "observed_at": now, "rows": result}
 
