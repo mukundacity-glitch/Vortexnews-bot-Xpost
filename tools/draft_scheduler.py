@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone, timedelta
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 
@@ -56,7 +57,8 @@ def execute(jobs,state,root,handler,*,clock=now_utc,preview=False):
     produced={}
     for job in jobs:
         kind=job["kind"]
-        if not preview and clock()>=_utc(job["cutoff"]):
+        deadline = _utc(job["cutoff"]) if job["cutoff"] else None
+        if not preview and deadline is not None and clock() >= deadline:
             results.append({**job,"status":"missed_deadline"})
             continue
         target=root/job["key"].replace(":","-")
@@ -77,7 +79,7 @@ def execute(jobs,state,root,handler,*,clock=now_utc,preview=False):
                 else:
                     hashes = validate(target)
                     receipt = {"status": "generated", "hashes": hashes}
-            if not preview and clock()>=_utc(job["cutoff"]):
+            if not preview and deadline is not None and clock() >= deadline:
                 if kind == "price":
                     for name in ("price_watch.png", "price_watch.txt"):
                         (target / name).unlink(missing_ok=True)
@@ -166,6 +168,10 @@ def handlers(snapshot, *, preview=False, state=None):
             render(report,directory/"availability.png")
             (directory/"caption.txt").write_text(caption(report),encoding="utf-8")
             (directory/"availability.audit.txt").write_text(audit_text(report),encoding="utf-8")
+        elif kind == "manager_review":
+            from src.gameweek_review import generate
+
+            generate(snapshot, gw, int(os.environ["FPL_MANAGER_ID"]), directory)
         elif kind == "radar":
             from src.player_radar import generate, recent_players
 

@@ -2,12 +2,13 @@
 from datetime import datetime, timedelta, timezone, time
 from zoneinfo import ZoneInfo
 
+from src.fpl_feed import finalized_gameweek
 from src.market_odds import _utc
 from tools.press_early_preview import select_event, release_target
 
 ET = ZoneInfo("America/New_York")
 PREDEADLINE = ("press", "projected_pre", "players")
-ALL = (*PREDEADLINE, "availability_after", "availability_28h", "projected_after", "price", "radar", "six_differentials")
+ALL = (*PREDEADLINE, "availability_after", "availability_28h", "projected_after", "manager_review", "price", "radar", "six_differentials")
 
 
 def new_state():
@@ -17,7 +18,8 @@ def new_state():
 def check_state(state):
     if (state.get("schema_version") != 1 or not isinstance(state.get("done"), dict)
             or not isinstance(state.get("observed_finished"), dict)
-            or not isinstance(state.get("official_price", {}), dict)):
+            or not isinstance(state.get("official_price", {}), dict)
+            or not isinstance(state.get("reviews", {}), dict)):
         raise ValueError("Invalid draft ledger; refusing reset")
     return state
 
@@ -28,10 +30,20 @@ def _season(snapshot):
 
 def observe(snapshot, state, now):
     season = _season(snapshot)
-    for event in snapshot["bootstrap"]["events"]:
-        matches = [f for f in snapshot["fixtures"] if f.get("event") == event["id"]]
+    events = snapshot["bootstrap"]["events"]
+    started = [event for event in events if _utc(event["deadline_time"]) <= now]
+    review = None
+    if started:
+        current = max(started, key=lambda event: _utc(event["deadline_time"]))
+        review = state.setdefault("reviews", {}).setdefault(
+            season, {"first_event": current["id"], "settled_at": {}})
+    for event in events:
+        gw = event["id"]
+        matches = [f for f in snapshot["fixtures"] if f.get("event") == gw]
         if event.get("finished") is True and matches and all(f.get("finished") is True for f in matches):
-            state["observed_finished"].setdefault(f"{season}:{event['id']}", now.isoformat())
+            state["observed_finished"].setdefault(f"{season}:{gw}", now.isoformat())
+        if review is not None and gw >= review["first_event"] and finalized_gameweek(event, matches):
+            review["settled_at"].setdefault(str(gw), now.isoformat())
 
 
 def coverage_ready(snapshot, event, now):
@@ -58,9 +70,9 @@ def plan(snapshot, state, now, *, preview=False):
     season = _season(snapshot)
     jobs = []
     def add(kind, key, target, cutoff, gw):
-        if preview or (target <= now < cutoff and key not in state["done"]):
+        if preview or (target <= now and (cutoff is None or now < cutoff) and key not in state["done"]):
             jobs.append({"kind": kind, "key": key, "gameweek": gw,
-                         "target": target.isoformat(), "cutoff": cutoff.isoformat()})
+                         "target": target.isoformat(), "cutoff": cutoff.isoformat() if cutoff else None})
     if event:
         gw = int(event["event_id"])
         cutoff = event["deadline"]
@@ -82,6 +94,13 @@ def plan(snapshot, state, now, *, preview=False):
             add("availability_28h",f"{season}:gw{gw}:availability_28h",
                 max(event["previous"],cutoff-timedelta(hours=28)),cutoff,gw)
     if not preview:
+        review = state.get("reviews", {}).get(season, {})
+        for gameweek, observed in review.get("settled_at", {}).items():
+            review_gw = int(gameweek)
+            reviewed_event = next(e for e in snapshot["bootstrap"]["events"] if e["id"] == review_gw)
+            review_matches = [f for f in snapshot["fixtures"] if f.get("event") == review_gw]
+            if finalized_gameweek(reviewed_event, review_matches):
+                add("manager_review", f"{season}:gw{review_gw}:manager_review", _utc(observed), None, review_gw)
         local = now.astimezone(ET)
         price_target = datetime.combine(local.date(), time(19, 30), ET)
         add("price",f"price:{price_target.date().isoformat()}",price_target,
