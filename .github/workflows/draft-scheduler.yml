@@ -266,7 +266,7 @@ jobs:
           if-no-files-found: error
 
   all-draft-preview:
-    if: (github.event_name == 'pull_request' && github.head_ref == 'chore/integrated-draft-verification' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'workflow_dispatch' && inputs.full_preview)
+    if: (github.event_name == 'pull_request' && (github.head_ref == 'chore/integrated-draft-verification' || github.head_ref == 'fix/fpl-draft-graphic-readability') && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'workflow_dispatch' && inputs.full_preview)
     runs-on: ubuntu-latest
     timeout-minutes: 18
     permissions:

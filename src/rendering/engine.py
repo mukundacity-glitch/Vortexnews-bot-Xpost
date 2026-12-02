@@ -393,7 +393,10 @@ class MasterGraphicRenderer:
         draw = ImageDraw.Draw(image)
         row_boxes = stacked_rects(panel, len(rows), gap=22, max_height=500)
         icon_w = 190
-        label_w = 545
+        label_face = font(100, "condensed")
+        label_w = min(545, max(360, max(
+            text_width(draw, field.label.upper(), label_face) + 70 for field in rows
+        )))
         accents = (style.banner, CYAN, GOLD, MAGENTA, LIME, CORAL)
         for index, (field, row_box) in enumerate(zip(rows, row_boxes, strict=True)):
             accent = accents[index % len(accents)]
@@ -422,7 +425,7 @@ class MasterGraphicRenderer:
             value_w = x2-value_x-30
             value_max = min(158, max(108, int(row_h*0.38)))
             value_font, value_lines, value_step = fit_wrapped_text(
-                draw, field.value, value_w, row_h-50, 2,
+                draw, field.value, value_w, row_h-50, 3 if field.icon == "injury" else 2,
                 max_size=value_max, min_size=CORE_TEXT_MIN, role="bold",
             )
             value_y = (y1+y2-value_step*len(value_lines))//2

@@ -108,7 +108,7 @@ def render(rows, gameweek, stamp, output, *, now=None, badge_loader=local_badge)
         raise ValueError("Market odds are stale or future-dated")
     if not rows:
         raise ValueError("No market projections to render")
-    row_height = min(76, 1580 // len(rows))
+    row_height = min(76, 1518 // len(rows))
     if row_height < 32:
         raise ValueError("Too many fixtures to fit the portrait board legibly")
 
@@ -157,6 +157,11 @@ def render(rows, gameweek, stamp, output, *, now=None, badge_loader=local_badge)
             draw.rounded_rectangle((left+3, top+3, right-3, top+row_height-3), radius=11, fill=background)
             draw.text(((left+right)//2, center), value, anchor="mm", font=face, fill=ink)
         draw.line((24, top+row_height-1, 1056, top+row_height-1), fill="#D1D5DB", width=1)
+    draw.rounded_rectangle((24, 1852, 1056, 1907), radius=13, fill=NAVY)
+    with Image.open(ASSETS / "branding" / "fpl_vortex_full.png") as logo:
+        paste_contain(image, logo.convert("RGBA"), (34, 1856, 211, 1903))
+    draw.text((227, 1880), "THE ODDS API • OFFICIAL FPL FIXTURES", font=_font(23), fill=WHITE, anchor="lm")
+    draw.text((1040, 1880), "@FPLVORTEXM", font=_font(25), fill=GOLD, anchor="rm")
     output = Path(output)
     output.parent.mkdir(parents=True, exist_ok=True)
     temporary = output.with_suffix(".tmp")
