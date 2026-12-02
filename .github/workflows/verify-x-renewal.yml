@@ -1,0 +1,31 @@
+name: Verify official X token renewal
+on:
+  push:
+    branches: ['setup/official-x-publisher']
+    paths: ['.github/workflows/verify-x-renewal.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: fpl-vortex-x-token-renewal
+  cancel-in-progress: false
+jobs:
+  verify-renewal:
+    if: github.repository == 'mukundacity-glitch/Vortexnews-bot-Xpost' && github.ref == 'refs/heads/setup/official-x-publisher' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate Python syntax
+        run: python3 -m py_compile tools/renew_official_x_token.py src/official_x_api.py
+      - name: Verify storage, renew once and confirm account and scopes without posting
+        env:
+          GH_TOKEN: ${{ secrets.GH_X_TOKEN_RENEWAL }}
+          RUN_READ_TOKEN: ${{ github.token }}
+          X_CLIENT_ID: ${{ secrets.X_CLIENT_ID }}
+          X_CLIENT_SECRET: ${{ secrets.X_CLIENT_SECRET }}
+          X_ACCESS_TOKEN: ${{ secrets.X_ACCESS_TOKEN }}
+          X_REFRESH_TOKEN: ${{ secrets.X_REFRESH_TOKEN }}
+        run: python3 tools/renew_official_x_token.py
