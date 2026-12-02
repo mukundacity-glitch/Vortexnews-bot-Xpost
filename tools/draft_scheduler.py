@@ -164,15 +164,6 @@ def handlers(snapshot, *, preview=False, state=None):
             render(report,directory/"availability.png")
             (directory/"caption.txt").write_text(caption(report),encoding="utf-8")
             (directory/"availability.audit.txt").write_text(audit_text(report),encoding="utf-8")
-        elif kind=="xgi":
-            from src.xgi_review import completed_event,build,caption
-            from src.rendering.xgi_review import render
-            event=completed_event(snapshot["bootstrap"],snapshot["fixtures"])
-            if not event or event["id"]!=gw:
-                raise ValueError("No season totals snapshot for requested completed GW")
-            data=build(snapshot["bootstrap"],event,{"top_n":20})
-            render(data,snapshot["bootstrap"],current.isoformat(),"America/New_York",directory)
-            (directory/"caption.txt").write_text(caption(data),encoding="utf-8")
         elif kind=="six_differentials":
             from src.six_differentials import generate
             generate(snapshot, gw, directory)

@@ -7,7 +7,7 @@ from tools.press_early_preview import select_event, release_target
 
 ET = ZoneInfo("America/New_York")
 PREDEADLINE = ("press", "projected_pre", "players")
-ALL = (*PREDEADLINE, "availability_after", "availability_28h", "projected_after", "xgi", "price", "six_differentials")
+ALL = (*PREDEADLINE, "availability_after", "availability_28h", "projected_after", "price", "six_differentials")
 
 
 def new_state():
@@ -79,8 +79,6 @@ def plan(snapshot, state, now, *, preview=False):
                     finished+timedelta(hours=1),cutoff,gw)
                 add("projected_after",f"{season}:gw{gw}:projected_after",
                     finished+timedelta(hours=4),cutoff,gw)
-                add("xgi",f"{season}:gw{gw-1}:xgi",
-                    finished+timedelta(hours=5),cutoff,gw-1)
             add("availability_28h",f"{season}:gw{gw}:availability_28h",
                 max(event["previous"],cutoff-timedelta(hours=28)),cutoff,gw)
     if not preview:
@@ -98,7 +96,7 @@ def plan(snapshot, state, now, *, preview=False):
         reservations += [max(event["previous"], event["deadline"]-timedelta(hours=28)),
                          price_target]
         if prior:
-            reservations.extend(finished+timedelta(hours=h) for h in (1, 4, 5))
+            reservations.extend(finished+timedelta(hours=h) for h in (1, 4))
         recent = [r["generated_at"] for r in state["done"].values()
                   if isinstance(r, dict) and r.get("generated_at")]
         clear = all(abs(now - _utc(stamp)) >= timedelta(minutes=20) for stamp in recent)
