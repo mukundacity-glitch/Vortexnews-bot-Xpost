@@ -5,7 +5,7 @@ import json
 from PIL import Image, ImageColor
 import pytest
 
-from src.players_to_consider import build_forecasts, caption, forecast_lookup, select, tier_candidates, verified_eo
+from src.players_to_consider import CATEGORIES, build_forecasts, caption, forecast_lookup, select, tier_candidates, verified_eo
 from src.rendering.players_to_consider import FDR, SIZE, font, player_asset, render
 
 NOW = datetime(2026, 12, 1, 20, tzinfo=timezone.utc)
@@ -29,7 +29,7 @@ def inputs(tmp_path):
     for pid, (position, cost) in enumerate(((3, 80), (4, 100), (3, 79), (4, 55), (2, 87), (3, 100)), 1):
         players.append({
             "id": pid, "code": 100+pid, "web_name": f"Player {pid}", "team": 1,
-            "element_type": position, "now_cost": cost, "selected_by_percent": "20.1",
+            "element_type": position, "now_cost": cost, "selected_by_percent": "7.1" if pid == 4 else "20.1",
             "status": "i" if pid == 6 else "a", "chance_of_playing_next_round": None,
             "total_points": 40+pid, "minutes": 800, "expected_goals": "2.11",
             "goals_scored": 2, "clean_sheets": 3, "transfers_in_event": 20000*pid,
@@ -50,8 +50,8 @@ def inputs(tmp_path):
 
 def test_data_and_layout(inputs, tmp_path):
     gw, picks = select(*inputs)
-    assert gw == 7 and len({p["id"] for p in picks}) == len(picks) == 4
-    assert {p["category"] for p in picks} == {"Must Haves", "Strong Buys", "Smart Picks", "Value Plays"}
+    assert gw == 7 and len({p["id"] for p in picks}) == len(picks) == 5
+    assert {p["category"] for p in picks} == set(CATEGORIES)
     assert all(p["price"] > 0 for p in picks)
     assert all(p["eo"] is None and p["xpts1"] == 4.2 and p["xpts5"] == pytest.approx(21) for p in picks)
     assert all(p["last_minutes"] == 264 and p["last_points"] == 15 for p in picks)
@@ -86,8 +86,8 @@ def test_missing_second_fixture_projection_blocks(inputs):
 
 def test_rotation_risk_blocks(inputs):
     inputs[1][3][0]["starts"] = 0
-    _, picks = select(*inputs)
-    assert 3 not in {p["id"] for p in picks}
+    with pytest.raises(ValueError, match="Five distinct verified players"):
+        select(*inputs)
 
 
 def test_stale_forecast_and_missing_portrait(inputs, tmp_path):
@@ -117,7 +117,7 @@ def test_build_xpts_from_official_rates_and_minutes(inputs):
             row["element"] = p["id"]
     result = build_forecasts(snapshot, history, market, now, archive)
     gw, picks = select(snapshot, history, result, market, now, archive)
-    assert gw == 7 and len(picks) == 4
+    assert gw == 7 and len(picks) == 5
     assert all(0 < pick["xpts1"] < pick["xpts5"] for pick in picks)
     assert all(row["player_id"] != 6 for row in result["projections"])
     assert not any(row["gw"] == 9 for row in result["projections"])
@@ -132,6 +132,8 @@ def test_tiers_are_unique_and_punts_are_low_owned():
            "xpts1": 8-i/10, "xpts5": 35-i, "price": 5+i/10}
           for i in range(1,21)]
     picks=tier_candidates(pool)
-    assert len(picks)==len({p["id"] for p in picks})==20
+    assert len(picks)==len({p["id"] for p in picks})==5
     assert {p["category"] for p in picks}=={"Must Haves","Strong Buys","Smart Picks","Value Plays","Punts"}
     assert all(p["ownership"]<=10 for p in picks if p["category"]=="Punts")
+    with pytest.raises(ValueError, match="require a punt"):
+        tier_candidates([{**row, "ownership": 25} for row in pool])
