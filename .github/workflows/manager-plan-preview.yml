@@ -1,0 +1,35 @@
+name: Authenticated My Gameweek Plan preview
+on:
+  workflow_dispatch:
+    inputs:
+      share_preview:
+        description: I understand the public repo artifact reveals the proposed squad and bank
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  plan:
+    if: github.ref == 'refs/heads/main' && inputs.share_preview
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements.txt
+      - run: python -m pytest -q tests/test_manager_plan.py
+      - name: Read authenticated FPL squad and prepare draft
+        env:
+          FPL_MANAGER_ID: ${{ vars.FPL_MANAGER_ID || '145784' }}
+          FPL_SESSION_COOKIE: ${{ secrets.FPL_SESSION_COOKIE }}
+        run: python -m src.manager_plan --output-dir artifacts/manager-plan
+      - uses: actions/upload-artifact@v4
+        with:
+          name: manager-plan-preview
+          path: artifacts/manager-plan/
+          if-no-files-found: error
+          retention-days: 3
