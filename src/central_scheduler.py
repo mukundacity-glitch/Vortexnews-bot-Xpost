@@ -77,6 +77,16 @@ def wildcard_source_due(state, now):
     return target <= now and f"{season}:gw{completed+1}:wildcard" not in state["done"]
 
 
+def pre_kickoff_availability_target(fixtures, gameweek):
+    kickoffs = [fixture.get("kickoff_time") for fixture in fixtures
+                if fixture.get("event") == gameweek]
+    try:
+        return min((_utc(kickoff) for kickoff in kickoffs)) - timedelta(hours=24)
+    except (ValueError, OverflowError):
+        # An empty slate or unresolved kickoff cannot establish the first match.
+        return None
+
+
 def plan(snapshot, state, now, *, preview=False):
     check_state(state)
     event = select_event(snapshot["bootstrap"], now)
@@ -97,6 +107,7 @@ def plan(snapshot, state, now, *, preview=False):
         for kind in PREDEADLINE:
             add(kind, f"{season}:gw{gw}:{kind}", target, cutoff, gw)
         if not preview:
+            availability_target = pre_kickoff_availability_target(snapshot["fixtures"], gw)
             prior = state["observed_finished"].get(f"{season}:{gw-1}")
             if prior:
                 finished = _utc(prior)
@@ -105,8 +116,10 @@ def plan(snapshot, state, now, *, preview=False):
                 add("projected_after",f"{season}:gw{gw}:projected_after",
                     finished+timedelta(hours=4),cutoff,gw)
                 add("wildcard", f"{season}:gw{gw}:wildcard", finished+WILDCARD_DELAY, cutoff, gw)
-            add("availability_28h",f"{season}:gw{gw}:availability_28h",
-                max(event["previous"],cutoff-timedelta(hours=28)),cutoff,gw)
+            if availability_target is not None:
+                # Keep the stored edition key so existing receipts still suppress duplicates.
+                add("availability_28h",f"{season}:gw{gw}:availability_28h",
+                    availability_target,cutoff,gw)
     if not preview:
         review = state.get("reviews", {}).get(season, {})
         for gameweek, observed in review.get("settled_at", {}).items():
@@ -136,8 +149,9 @@ def plan(snapshot, state, now, *, preview=False):
         end = min(datetime.combine(local.date(), time(18), ET), event["deadline"])
         key = f"six_differentials:{local.date().isoformat()}"
         reservations = [target + timedelta(minutes=m) for m in (0, 20, 40)]
-        reservations += [max(event["previous"], event["deadline"]-timedelta(hours=28)),
-                         price_target]
+        reservations.append(price_target)
+        if availability_target is not None:
+            reservations.append(availability_target)
         if prior:
             reservations.extend(finished+timedelta(hours=h) for h in (1, 4))
         recent = [r["generated_at"] for r in state["done"].values()
