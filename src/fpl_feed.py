@@ -316,3 +316,9 @@ def refresh_match_history():
             return json.loads(response.read().decode("utf-8"))
 
     return update_match_history(get("bootstrap-static/"), get("fixtures/"))
+
+
+def finalized_gameweek(event, matches):
+    """Require official results validation and every assigned fixture finished."""
+    return (event.get("finished") is True and event.get("data_checked") is True
+            and bool(matches) and all(fixture.get("finished") is True for fixture in matches))
