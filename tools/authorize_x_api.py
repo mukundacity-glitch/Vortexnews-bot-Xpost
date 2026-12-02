@@ -9,6 +9,8 @@ import os
 from pathlib import Path
 import secrets
 import subprocess
+import sys
+import tempfile
 import urllib.parse
 import urllib.request
 import urllib.error
@@ -44,7 +46,24 @@ def main():
     })
     print("\nOpen this link in a browser signed into @FPLVORTEXM:\n" + url, flush=True)
     print("\nAfter approval, localhost may fail to load. Immediately copy the FULL address from the browser and paste below.")
-    callback = urllib.parse.urlsplit(getpass.getpass("Redirect URL (hidden): ").strip())
+    # A private, temporary Markdown page avoids selecting a wrapped terminal URL on phones.
+    if "--mobile" in sys.argv:
+        with tempfile.TemporaryDirectory(prefix="fpl-x-auth-") as private:
+            page = Path(private) / "Authorize-X.md"
+            page.write_text("# FPL Vortex X authorization\n\n"
+                            "[Tap here to authorize your X account](" + url + ")\n\n"
+                            "After approval, copy the full localhost redirect address and return to the terminal.\n",
+                            encoding="utf-8")
+            page.chmod(0o600)
+            try:
+                subprocess.run(["code", str(page)], timeout=10, check=True,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                print("In the opened Authorize-X.md editor, open Markdown preview and tap the authorization link.", flush=True)
+            except (OSError, subprocess.SubprocessError):
+                print("Open this temporary Markdown file in the editor: " + str(page), flush=True)
+            callback = urllib.parse.urlsplit(getpass.getpass("Redirect URL (hidden): ").strip())
+    else:
+        callback = urllib.parse.urlsplit(getpass.getpass("Redirect URL (hidden): ").strip())
     if (callback.scheme, callback.netloc, callback.path) != ("http", "localhost:8080", "/callback"):
         raise SystemExit("Unexpected callback URL. Check the registered callback.")
     query = urllib.parse.parse_qs(callback.query)
