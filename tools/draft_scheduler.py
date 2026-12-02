@@ -14,7 +14,7 @@ import sys
 
 from PIL import Image
 from src.central_scheduler import ET, check_state, new_state, observe, plan
-from src.draft_release import DAILY_LIMIT, MIN_GAP, PRESS_OFFSETS, fingerprint, reserve
+from src.draft_release import DAILY_LIMIT, MIN_GAP, PRESS_OFFSETS, content_family, fingerprint, reserve
 from src.fpl_feed import fetch_analysis_snapshot, finalized_gameweek, update_match_history, MATCH_HISTORY_PATH
 from src.market_odds import _utc
 from tools.press_early_preview import select_event, plan as press_plan, write_draft
@@ -82,8 +82,7 @@ def execute(jobs,state,root,handler,*,clock=now_utc,preview=False):
             continue
         target=root/job["key"].replace(":","-")
         target.mkdir(parents=True,exist_ok=True)
-        family = ("projected" if kind.startswith("projected_") else
-                  "availability" if kind.startswith("availability_") else kind)
+        family = content_family(kind)
         identity=(family,job["gameweek"])
         try:
             outcome = None

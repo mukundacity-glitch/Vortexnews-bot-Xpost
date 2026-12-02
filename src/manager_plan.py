@@ -96,11 +96,10 @@ def best_xi(ids,players,xp):
     return best
 
 
-def build(snapshot,team,now,*,model_dir=None):
+def verified_inputs(snapshot, team, now):
     event=select_event(snapshot["bootstrap"],now)
     if not event or not timedelta(0)<=now-_utc(snapshot["fetched_at"])<=timedelta(minutes=10):
         raise ValueError("No fresh upcoming FPL gameweek")
-    gw=int(event["event_id"])
     players={p["id"]:p for p in snapshot["bootstrap"]["elements"]}
     picks=team["picks"]
     ids={p["element"] for p in picks}
@@ -121,6 +120,13 @@ def build(snapshot,team,now,*,model_dir=None):
     prices={p["element"]:p["selling_price"] for p in picks}
     if any(type(v) is not int or v<=0 for v in prices.values()):
         raise ValueError("Missing authenticated selling prices")
+    return event, players, prices, bank, free
+
+
+def build(snapshot,team,now,*,model_dir=None):
+    event, players, prices, bank, free = verified_inputs(snapshot, team, now)
+    gw=int(event["event_id"])
+    ids=set(prices)
     xp,source=forecasts(snapshot,event,now,model_dir)
     if not ids<=xp.keys():
         raise ValueError("Forecast missing for current squad")
@@ -197,19 +203,36 @@ def render(plan,root):
 
 if __name__=="__main__":
     import argparse
+    from tempfile import TemporaryDirectory
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output-dir",type=Path,required=True)
-    parser.add_argument("--model-dir",type=Path)
+    destination=parser.add_mutually_exclusive_group(required=True)
+    destination.add_argument("--output-dir",type=Path)
+    destination.add_argument("--verify-only",action="store_true")
+    source=parser.add_mutually_exclusive_group()
+    source.add_argument("--model-dir",type=Path)
+    source.add_argument("--day3-package",type=Path)
     args=parser.parse_args()
     entry=int(os.environ["FPL_MANAGER_ID"])
     cookie=os.environ.get("FPL_SESSION_COOKIE","")
     snapshot=fetch_analysis_snapshot()
     team=read_team(entry,cookie)
     now=datetime.now(timezone.utc)
-    plan=build(snapshot,team,now,model_dir=args.model_dir)
+    if args.day3_package:
+        from src.day3_manager_plan import build_day3
+        plan=build_day3(snapshot,team,now,json.loads(args.day3_package.read_text(encoding="utf-8")))
+    else:
+        plan=build(snapshot,team,now,model_dir=args.model_dir)
     # Confirm the session still sees the identical relevant team and budget.
     refreshed=read_team(entry,cookie)
     if any(team[k]!=refreshed[k] for k in ("picks","transfers","chips")) or datetime.now(timezone.utc)>=_utc(plan["deadline"]):
         raise ValueError("Authenticated team or deadline changed; retry")
-    render(plan,args.output_dir)
-    print("Read-only plan preview generated; no transfers or X posts submitted.")
+    if args.day3_package:
+        if args.output_dir:
+            args.output_dir.mkdir(parents=True, exist_ok=True)
+            (args.output_dir / "day3-plan.json").write_text(json.dumps(plan,indent=2)+"\n",encoding="utf-8")
+    elif args.verify_only:
+        with TemporaryDirectory() as directory:
+            render(plan,directory)
+    else:
+        render(plan,args.output_dir)
+    print("Read-only plan verified. No transfers or X posts submitted.")

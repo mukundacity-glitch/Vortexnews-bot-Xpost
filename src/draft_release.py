@@ -11,6 +11,13 @@ MIN_GAP = timedelta(minutes=20)
 PRESS_OFFSETS = {"press": 0, "projected_pre": 20, "players": 40}
 
 
+def content_family(kind):
+    for family in ("projected", "availability"):
+        if kind.startswith(f"{family}_"):
+            return family
+    return kind
+
+
 def fingerprint(family, gameweek, facts):
     payload = json.dumps([family, gameweek, facts], ensure_ascii=False, sort_keys=True)
     return sha256(payload.encode("utf-8")).hexdigest()
