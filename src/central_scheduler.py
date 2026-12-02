@@ -144,7 +144,12 @@ def plan(snapshot, state, now, *, preview=False):
                   if isinstance(r, dict) and r.get("generated_at")]
         clear = all(abs(now - _utc(stamp)) >= timedelta(minutes=20) for stamp in recent)
         clear = clear and all(abs(now - stamp) >= timedelta(minutes=20) for stamp in reservations)
-        if not jobs and clear:
+        # A previously failed team-news attempt must not starve the Wednesday
+        # editorial slot for the rest of the window. Keep retrying it, and
+        # preserve priority for new press jobs and every other due report.
+        blocking = [job for job in jobs if not (job["kind"] == "press"
+                    and job["key"] in state.get("pending", {}))]
+        if not blocking and clear:
             add("six_differentials", key, start, end, gw)
     # Pre-deadline reports win resource contention. The same image may serve two
     # simultaneously due editions; do not issue duplicate market requests.
