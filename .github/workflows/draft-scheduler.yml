@@ -2,12 +2,18 @@ name: Central FPL draft scheduler
 on:
   schedule:
     - cron: '5,25,45 * * * *'
+    # NYC 7:30 PM uses 23:30 UTC in summer and 00:30 UTC in winter.
+    - cron: '30 0,23 * * *'
   workflow_dispatch:
   pull_request:
     paths:
       - 'src/central_scheduler.py'
       - 'src/xgi_review.py'
       - 'src/six_differentials.py'
+      - 'src/rendering/six_differentials.py'
+      - 'src/rendering/price_watch.py'
+      - 'task2_price_watch.py'
+      - 'tests/test_task2_price_watch.py'
       - 'tests/test_six_differentials.py'
       - 'src/rendering/xgi_review.py'
       - 'tools/draft_scheduler.py'
@@ -60,8 +66,11 @@ jobs:
           FPL_DISCORD_HANDLE: '@fplvortex'
           DRY_RUN: 'true'
           ENABLE_AUTOPOST: 'false'
+          SCHEDULE_EXPRESSION: ${{ github.event.schedule }}
         run: |
-          if [ "${{ github.event_name }}" = "schedule" ]; then
+          if [ "$SCHEDULE_EXPRESSION" = "30 0,23 * * *" ]; then
+            python -m tools.draft_scheduler --price-only --output-dir artifacts/draft-scheduler
+          elif [ "${{ github.event_name }}" = "schedule" ]; then
             python -m tools.draft_scheduler --output-dir artifacts/draft-scheduler
           else
             python -m tools.draft_scheduler --preview --output-dir artifacts/draft-scheduler
@@ -78,7 +87,6 @@ jobs:
           git config user.name "fpl-vortex-drafts"
           git config user.email "bot@users.noreply.github.com"
           git add data/draft_schedule_state.json data/fpl_match_history.json
-          if [ -f data/task2_state.json ]; then git add data/task2_state.json; fi
           if ! git diff --cached --quiet; then
             git commit -m "chore: save verified draft receipts and official history [skip ci]"
             git pull --rebase origin main

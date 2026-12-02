@@ -156,11 +156,10 @@ operational details.
 
 ## Task 2 — Price Watch, Five Picks & Projected Goals
 
-A separate once-daily workflow is defined in
-`.github/workflows/task2-price-watch.yml`. It runs
-`task2_price_watch.py`, reports four independent status families, validates
-official FPL price history, and saves a price observation only when the prior
-history is intact. It does not use the news bot's publisher or alter its
-workflow.
+The central draft scheduler checks **Confirmed Price Changes** daily at
+**7:30 PM America/New_York**. The first verified check saves a baseline.
+Later checks produce a draft only when official FPL prices differ from the
+previous verified observation. Task 2's manual workflow keeps a separate
+diagnostic history.
 
 See [Task 2 operational scope and current limitations](docs/TASK2_PRICE_WATCH.md).

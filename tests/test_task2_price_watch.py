@@ -61,7 +61,7 @@ def test_price_change_comparison_uses_saved_official_price_only():
     )
     assert changes[0]["direction"] == "RISE"
     assert changes[0]["change_m"] == 0.1
-    assert statuses[1]["status"] == "VERIFIED — NOT PUBLISHED"
+    assert statuses[0]["status"] == "VERIFIED — NOT PUBLISHED"
     assert snapshot["7"]["now_cost"] == 76
 
 
@@ -214,7 +214,7 @@ def test_state_save_requires_aware_timestamp_and_supported_schema(tmp_path, monk
 
 
 
-def test_run_creates_first_baseline_and_always_reports_four_families(tmp_path, monkeypatch):
+def test_run_creates_first_baseline_and_always_reports_three_families(tmp_path, monkeypatch):
     state_path = tmp_path / "task2_state.json"
     report_path = tmp_path / "status.json"
     monkeypatch.setattr(task2, "STATE_PATH", state_path)
@@ -248,7 +248,7 @@ def test_run_creates_first_baseline_and_always_reports_four_families(tmp_path, m
     report = task2.run()
 
     assert report["all_families_reported"] is True
-    assert len(report["families"]) == 4
+    assert len(report["families"]) == 3
     assert report["details"]["live_gameweek"] == 14
     assert len(report["details"]["five_fpl_picks"]) == 5
     saved = json.loads(state_path.read_text(encoding="utf-8"))
@@ -272,7 +272,7 @@ def test_run_does_not_overwrite_corrupt_history(tmp_path, monkeypatch):
 
     report = task2.run()
 
-    assert len(report["families"]) == 4
+    assert len(report["families"]) == 3
     assert all(family["status"] == "BLOCKED" for family in report["families"])
     assert state_path.read_text(encoding="utf-8") == original
     assert report_path.exists()
@@ -289,7 +289,7 @@ def test_run_rejects_empty_official_player_list(tmp_path, monkeypatch):
 
     report = task2.run()
 
-    assert len(report["families"]) == 4
+    assert len(report["families"]) == 3
     assert all(family["status"] == "BLOCKED" for family in report["families"])
     assert not (tmp_path / "state.json").exists()
 
@@ -313,63 +313,70 @@ def official_price_fixture():
     }
 
 
-def test_price_post_uses_official_predictions_and_season_scoped_confirmations():
+def comparable_price_state():
+    return {
+        "price_snapshot_season": "2026-27",
+        "price_snapshot_observed_at": "2026-12-01T00:00:00Z",
+        "price_snapshot": {"1": {"code": 101, "now_cost": 74},
+                           "2": {"code": 102, "now_cost": 65}},
+    }
+
+
+def test_price_post_uses_only_confirmed_same_season_changes_for_matching_ids():
     from src.rendering.price_watch import price_report, caption
+
     data = official_price_fixture()
-    state = {"price_snapshot_season": "2026-27", "price_snapshot_observed_at": "2026-12-01T00:00:00Z",
-             "price_snapshot": {"1": {"code": 101, "now_cost": 74},
-                                "2": {"code": 999, "now_cost": 65}}}
+    state = comparable_price_state()
+    state["price_snapshot"]["2"]["code"] = 999
     report = price_report(data, state, "2026-12-01T12:00:00Z")
-    assert report["rises"][0]["target"] == 103.6
-    assert report["rises"][0]["label"] == "Very Likely"
-    assert report["drops"][0]["target"] == -98.5
-    assert report["drops"][0]["label"] == "Likely"
-    assert len(report["confirmed"]) == 1
-    assert report["confirmed"][0]["change_m"] == 0.1
-    assert "not guaranteed" in caption(report)
+    assert report["mode"] == "confirmed"
+    assert report["rises"][0]["change_m"] == 0.1
+    assert report["drops"] == []
+    assert "Example Rise" in caption(report) and "Example Drop" not in caption(report)
+
     state["price_snapshot_season"] = "2025-26"
     assert not price_report(data, state, "2026-12-01T12:00:00Z")["confirmed"]
 
 
 def test_price_post_dry_run_uses_two_equal_panels_and_no_publishing(tmp_path):
     from PIL import Image
-    # Test media are explicit synthetic fixtures, never production fallback.
+
     def media(row):
         return Image.new("RGBA", (200, 200), "#BBBBBB"), Image.new("RGBA", (100, 100), "#FFFFFF")
-    post = task2.generate_price_post(official_price_fixture(), {}, "2026-12-01T12:00:00Z",
-                                     tmp_path, media=media, test_label=True)
+
+    post = task2.generate_price_post(official_price_fixture(), comparable_price_state(),
+                                     "2026-12-01T12:00:00Z", tmp_path, media=media, test_label=True)
     with Image.open(post["graphic"]) as im:
         assert im.size == (1920, 1080)
         assert im.getpixel((30, 190)) == (0, 135, 81)
         assert im.getpixel((1890, 190)) == (188, 32, 67)
-    assert "Example Rise" in (tmp_path / "price_watch.txt").read_text()
+    text = (tmp_path / "price_watch.txt").read_text()
+    assert "Rises (1): Example Rise" in text
+    assert "Falls (1): Example Drop" in text
     assert not (tmp_path / "task2_state.json").exists()
 
 
 def test_price_post_withholds_output_on_missing_official_media(tmp_path):
     import pytest
+
     with pytest.raises(ValueError, match="portrait or club badge missing"):
-        task2.generate_price_post(official_price_fixture(), {}, "2026-12-01T12:00:00Z",
-                                  tmp_path, media=lambda row: (None, None))
+        task2.generate_price_post(official_price_fixture(), comparable_price_state(),
+                                  "2026-12-01T12:00:00Z", tmp_path, media=lambda row: (None, None))
     assert not (tmp_path / "price_watch.png").exists()
     assert not (tmp_path / "price_watch.txt").exists()
 
 
-def test_price_post_uses_observed_transfers_when_predictions_are_unavailable(tmp_path):
-    from PIL import Image
-    from src.rendering.price_watch import price_report
+def test_official_predictions_and_transfers_cannot_generate_a_price_post(tmp_path):
     data = official_price_fixture()
-    data["elements"][0]["price_change_calibrating"] = True
-    data["elements"][1]["price_change_locked_until"] = "2026-12-02T12:00:00Z"
     observed_at = "2026-12-01T12:00:00Z"
-    report = price_report(data, {}, observed_at)
-    assert report["mode"] == "transfers"
-    assert report["rises"][0]["net_transfers"] == 20000
-    assert report["drops"][0]["net_transfers"] == -5000
-    assert all("target" not in row for row in report["rises"] + report["drops"])
-    media = lambda row: (Image.new("RGBA", (100, 100)), Image.new("RGBA", (100, 100)))
-    post = task2.generate_price_post(data, {}, observed_at, tmp_path, media=media)
-    assert post["mode"] == "transfers"
-    assert "No official price predictions available" in (tmp_path / "price_watch.txt").read_text()
-    with Image.open(post["graphic"]) as image:
-        assert image.size == (1920, 1080)
+    post = task2.generate_price_post(data, {}, observed_at, tmp_path)
+    assert not post["confirmed_comparable"]
+    assert "graphic" not in post and "caption" not in post
+
+    state = comparable_price_state()
+    for player in data["elements"]:
+        state["price_snapshot"][str(player["id"])]["now_cost"] = player["now_cost"]
+    post = task2.generate_price_post(data, state, observed_at, tmp_path)
+    assert post["confirmed_comparable"]
+    assert post["confirmed"] == []
+    assert list(tmp_path.iterdir()) == []
