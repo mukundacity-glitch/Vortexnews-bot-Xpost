@@ -6,6 +6,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from src.fpl_feed import fetch_analysis_snapshot
+from src.rendering.six_differentials import render
 
 SOURCE_REV = "f5a3223b5326c5af9e98c1846169c8b61fea2e52"
 ET = ZoneInfo("America/New_York")
@@ -27,10 +28,10 @@ def caption(report, snapshot, now):
 
 def generate(raw, gameweek, directory):
     from vortex.autonomous_content import Evidence
-    from vortex.autonomous_render import render
     from vortex.autonomous_schedule import Slot
     from vortex.fpl import FplSnapshot
     from vortex.low_owned_six import build_low_owned
+    from vortex.publication_rules import required_footer_handles
 
     now = datetime.now(timezone.utc)
     fetched = datetime.fromisoformat(raw["fetched_at"])
@@ -52,7 +53,8 @@ def generate(raw, gameweek, directory):
             raise ValueError("Incomplete recent official player evidence")
         fields = {1: ("saves", "clean_sheets"), 2: ("clean_sheets", "defensive_contribution"),
                   3: ("expected_goals", "expected_assists"), 4: ("expected_goals", "expected_assists")}
-        if any(p.get(k) in (None, "", "N/A") for k in fields[p["element_type"]]):
+        if (any(p.get(k) in (None, "", "N/A") for k in fields[p["element_type"]])
+                or (p["element_type"] in (3, 4) and p["minutes"] <= 0)):
             raise ValueError("Incomplete role-specific official statistics")
         if any(f[0] == "TBD" or f[3] is None for f in row["fixtures"]):
             raise ValueError("Unverified official opponent")
@@ -60,9 +62,7 @@ def generate(raw, gameweek, directory):
     directory.mkdir(parents=True, exist_ok=True)
     output = directory / "six-differentials.png"
     text = caption(report, snapshot, now)
-    paths = render(report, snapshot, now, output, evidence.session)
-    if paths != [output] or not output.is_file():
-        raise ValueError("Expected exactly one source-rendered graphic")
+    render(report, snapshot, output, required_footer_handles())
     checked = datetime.now(timezone.utc)
     if checked - fetched > timedelta(minutes=10) or snapshot.gameweek() != gameweek:
         output.unlink(missing_ok=True)

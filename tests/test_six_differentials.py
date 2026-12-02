@@ -47,3 +47,42 @@ def test_caption_five_lines_and_four_hashtags():
     text = caption(report, snapshot, datetime(2026, 12, 2, 19, 45, tzinfo=timezone.utc))
     assert len(text) <= 280 and len(text.splitlines()) == 5
     assert text.splitlines()[-1] == "#FPL #GW14 #FPLVORTEX #FPLDifferentials"
+
+
+def test_white_and_gold_board_renders_doubles_and_role_stats(tmp_path, monkeypatch):
+    from PIL import Image
+
+    from src.rendering import six_differentials as board
+
+    portrait = Image.new("RGBA", (110, 140), "blue")
+    monkeypatch.setattr(board, "official_portrait", lambda code: portrait)
+    monkeypatch.setattr(board, "local_badge", lambda team: portrait)
+    players = [
+        {"id": i, "code": i, "team": 1, "minutes": 1420,
+         "expected_goals": "4.31", "expected_assists": "2.05"}
+        for i in range(1, 7)
+    ]
+    details = {
+        str(i): {
+            "fpl_ep_next": 7.83, "fixtures": [("ARS", "H", 4, 3), ("MUN", "A", 3, 1)],
+            "l3_points": 16, "l3_minutes": 270,
+            "metrics": {
+                "POSITION": ("GK", "DEF", "MID", "FWD", "DEF", "MID")[i-1],
+                "PRICE": "£10.5m", "OWNERSHIP": "9.9%", "FORM": "7.2",
+                "TOTAL PTS": "88", "MINUTES": "1420", "CS": "5", "DC ACTIONS": "112",
+                "SAVES": "50",
+            },
+        }
+        for i in range(1, 7)
+    }
+    report = SimpleNamespace(gw=24, players=players, extra={"details": details})
+    snapshot = SimpleNamespace(teams={1: {}}, team=lambda p: "NEW",
+                               name=lambda p: "Jan Paul van Hecke")
+    output = tmp_path / "six-differentials.png"
+
+    board.render(report, snapshot, output, ("@FPLVortexDailyBot", "@fplvortex"))
+
+    with Image.open(output) as graphic:
+        assert graphic.size == (1920, 1080)
+        assert graphic.getpixel((0, 0)) == (255, 255, 255)
+    assert list(tmp_path.iterdir()) == [output]
