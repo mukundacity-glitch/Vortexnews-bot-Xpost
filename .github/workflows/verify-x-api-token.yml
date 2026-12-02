@@ -1,0 +1,42 @@
+name: Verify official X API account
+on:
+  push:
+    branches: ['setup/verify-x-api-token']
+    paths: ['.github/workflows/verify-x-api-token.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check account without publishing or rotating tokens
+        env:
+          X_ACCESS_TOKEN: ${{ secrets.X_ACCESS_TOKEN }}
+          X_REFRESH_TOKEN: ${{ secrets.X_REFRESH_TOKEN }}
+          X_CLIENT_ID: ${{ secrets.X_CLIENT_ID }}
+          X_CLIENT_SECRET: ${{ secrets.X_CLIENT_SECRET }}
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request, urllib.error
+          names = ("X_ACCESS_TOKEN", "X_REFRESH_TOKEN", "X_CLIENT_ID", "X_CLIENT_SECRET")
+          missing = [name for name in names if not os.getenv(name, "").strip()]
+          if missing:
+              raise SystemExit("Missing secret names: " + ", ".join(missing))
+          print("All four required secret names are configured.")
+          request = urllib.request.Request("https://api.x.com/2/users/me", headers={
+              "Authorization": "Bearer " + os.environ["X_ACCESS_TOKEN"].strip(),
+              "Accept": "application/json",
+          })
+          try:
+              with urllib.request.urlopen(request, timeout=20) as response:
+                  data = json.load(response)
+          except urllib.error.HTTPError as exc:
+              raise SystemExit(f"X account lookup returned HTTP {exc.code}. No tokens rotated or posted.")
+          except (OSError, ValueError):
+              raise SystemExit("Account lookup could not be completed. No tokens rotated or posted.")
+          if data.get("data", {}).get("username", "").lower() != "fplvortexm":
+              raise SystemExit("Unexpected account or missing user identity. No posts made.")
+          print("Verified authenticated account @FPLVORTEXM. No posts made. Refresh and media scopes remain untested.")
+          PY
