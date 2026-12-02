@@ -14,6 +14,7 @@ import sys
 
 from PIL import Image
 from src.central_scheduler import ET, check_state, new_state, observe, plan
+from src.draft_release import DAILY_LIMIT, MIN_GAP, PRESS_OFFSETS, fingerprint, reserve
 from src.fpl_feed import fetch_analysis_snapshot, update_match_history, MATCH_HISTORY_PATH
 from src.market_odds import _utc
 from tools.press_early_preview import select_event, plan as press_plan, write_draft
@@ -54,13 +55,29 @@ def validate(directory):
     return {p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in graphics+captions}
 
 
+def record_missed(state, job, when, reason):
+    state.setdefault("missed", {})[job["key"]] = {
+        "kind": job["kind"], "gameweek": job["gameweek"], "target": job["target"],
+        "observed_at": when.isoformat(), "reason": reason,
+    }
+    state.get("pending", {}).pop(job["key"], None)
+
+
+def expire_pending(state, now):
+    for job in tuple(state.get("pending", {}).values()):
+        if job["cutoff"] and _utc(job["cutoff"]) <= now:
+            record_missed(state, job, now, "retry_window_closed")
+
+
 def execute(jobs,state,root,handler,*,clock=now_utc,preview=False):
     results=[]
     produced={}
+    release_receipts = list(state["done"].values())
     for job in jobs:
         kind=job["kind"]
         deadline = _utc(job["cutoff"]) if job["cutoff"] else None
         if not preview and deadline is not None and clock() >= deadline:
+            record_missed(state, job, clock(), "missed_deadline")
             results.append({**job,"status":"missed_deadline"})
             continue
         target=root/job["key"].replace(":","-")
@@ -81,25 +98,37 @@ def execute(jobs,state,root,handler,*,clock=now_utc,preview=False):
                 else:
                     hashes = validate(target)
                     receipt = {"status": "generated", "hashes": hashes}
-            if not preview and deadline is not None and clock() >= deadline:
+            checked = clock()
+            if not preview and deadline is not None and checked >= deadline:
                 if kind == "price":
                     for name in ("price_watch.png", "price_watch.txt"):
                         (target / name).unlink(missing_ok=True)
+                record_missed(state, job, checked, "missed_deadline_after_generation")
                 results.append({**job,"status":"missed_deadline_after_generation"})
                 continue
-            receipt["generated_at"]=clock().isoformat()
+            receipt["generated_at"] = checked.isoformat()
+            if receipt["status"] == "generated":
+                facts = outcome.get("facts", receipt["hashes"]) if outcome is not None else receipt["hashes"]
+                content_key = fingerprint(family, job["gameweek"], facts)
+                receipt["content_key"] = content_key
+                receipt.update(reserve(job, release_receipts, checked, content_key))
+                release_receipts.append(receipt)
             if kind == "radar" and outcome is not None:
                 receipt["player_ids"] = outcome["player_ids"]
             results.append({**job,**receipt})
-            if receipt["status"]=="generated":
+            if receipt.get("release_status") == "reserved":
                 produced[identity]={"key":job["key"],"hashes":receipt["hashes"]}
             if not preview:
                 if kind == "price" and outcome is not None:
                     state["official_price"] = outcome["observation"]
                 state["done"][job["key"]]=receipt
+                state.get("pending", {}).pop(job["key"], None)
         except Exception as exc:
             # Do not expose API keys or private request URLs in logs.
-            results.append({**job,"status":"retry_required","error_type":type(exc).__name__})
+            error_type = type(exc).__name__
+            if not preview:
+                state.setdefault("pending", {})[job["key"]] = {**job, "last_error": error_type}
+            results.append({**job,"status":"retry_required","error_type":error_type})
     return results
 
 
@@ -121,6 +150,8 @@ def handlers(snapshot, *, preview=False, state=None):
         kind,gw=job["kind"],job["gameweek"]
         chosen=for_event(snapshot,gw)
         current=now_utc()
+        if not timedelta(0) <= current - _utc(snapshot["fetched_at"]) <= timedelta(minutes=10):
+            raise ValueError("Official FPL draft input is stale")
         if kind=="press":
             # Manual previews can inspect the upcoming GW outside the live collection window.
             event=select_event(snapshot["bootstrap"],current)
@@ -135,10 +166,15 @@ def handlers(snapshot, *, preview=False, state=None):
                 raise ValueError("No verified current-cycle press data")
             write_draft(result,directory,current)
         elif kind.startswith("projected_"):
-            from src.rendering.projected_goals import render,caption
+            from src.rendering.projected_goals import caption, clean_sheet_cell, goals_cell, render
             rows,stamp=market(gw)
             render(rows,gw,stamp,directory/"projected.png")
             (directory/"caption.txt").write_text(caption(rows,gw,stamp),encoding="utf-8")
+            facts = sorted((row["team"]["id"], row.get("fixture") or 0,
+                            clean_sheet_cell(row["cs"])[0] if row["opponent"] is not None else "",
+                            goals_cell(row["goals"])[0] if row["opponent"] is not None else "")
+                           for row in rows)
+            return {"facts": facts}
         elif kind=="players":
             from src.players_to_consider import fetch_history,build_forecasts,select,caption
             from src.rendering.players_to_consider import render,player_asset
@@ -170,6 +206,11 @@ def handlers(snapshot, *, preview=False, state=None):
             render(report,directory/"availability.png")
             (directory/"caption.txt").write_text(caption(report),encoding="utf-8")
             (directory/"availability.audit.txt").write_text(audit_text(report),encoding="utf-8")
+            facts = {status: [(row["player"]["id"], row["team"]["id"], round(row["ownership"], 1),
+                               row.get("news"), row.get("recent_minutes"),
+                               row["player"].get("chance_of_playing_next_round"), row["fixtures"])
+                              for row in records] for status, records in report["rows"].items()}
+            return {"facts": facts}
         elif kind == "wildcard":
             source = os.environ["WC_FH_SOURCE"]
             if not (Path(source) / "wc_fh" / "broadcast.py").is_file():
@@ -230,6 +271,7 @@ def main():
     if not args.preview:
         update_match_history(snapshot["bootstrap"],snapshot["fixtures"])
         observe(snapshot,state,now)
+        expire_pending(state, now)
     jobs=plan(snapshot,state,now,preview=args.preview)
     if args.price_only or args.radar_only:
         kind = "price" if args.price_only else "radar"
@@ -237,8 +279,10 @@ def main():
     results=execute(jobs,state,args.output_dir,handlers(snapshot,preview=args.preview,state=state),preview=args.preview)
     # Record the two planned release offsets, not any X publication.
     write_json(args.output_dir/"manifest.json",{"observed_at":now.isoformat(),"results":results,
-        "x_posts":0,"mode":"read_only_draft","expert_consensus":"blocked: no approved expert dataset",
-        "future_release_offsets_minutes":{"press":0,"projected_pre":20,"players":40}})
+        "x_posts":0,"mode":"read_only_draft","release_policy":{
+            "timezone":str(ET),"daily_limit":DAILY_LIMIT,"minimum_gap_minutes":MIN_GAP // timedelta(minutes=1)},
+        "expert_consensus":"blocked: no approved expert dataset",
+        "future_release_offsets_minutes":PRESS_OFFSETS})
     if not args.preview:
         write_json(args.state,state)
     failed=[r for r in results if r["status"] not in {"generated","coalesced","unchanged","baseline_recorded"}]
