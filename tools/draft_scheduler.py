@@ -15,6 +15,7 @@ import sys
 from PIL import Image
 from src.central_scheduler import ET, check_state, new_state, observe, plan
 from src.draft_release import DAILY_LIMIT, MIN_GAP, PRESS_OFFSETS, content_family, fingerprint, reserve
+from src.editorial_lineup import build_lineup
 from src.fpl_feed import fetch_analysis_snapshot, finalized_gameweek, update_match_history, MATCH_HISTORY_PATH
 from src.market_odds import _utc
 from tools.press_early_preview import select_event, plan as press_plan, write_draft
@@ -308,6 +309,16 @@ def main():
         "future_release_offsets_minutes":PRESS_OFFSETS})
     if not preview:
         write_json(args.state,state)
+    receipts = state["done"] if not preview else {result["key"]: result for result in results}
+    try:
+        lineup = build_lineup(snapshot, receipts, now)
+    except Exception as exc:
+        # Editorial generation must not interrupt the original reports or their retries.
+        lineup = {"mode": "provisional_drafts", "status": "unavailable",
+                  "error_type": type(exc).__name__, "slots": [], "x_posts": 0}
+        print(f"::warning::Editorial lineup unavailable ({type(exc).__name__})")
+    write_json(args.output_dir / "daily-lineup.json", lineup)
+    print(f"Daily lineup: {len(lineup['slots'])}/{DAILY_LIMIT} provisional draft slots")
     failed=[r for r in results if r["status"] not in {"generated","coalesced","unchanged","baseline_recorded"}]
     print(f"Draft jobs: {len(results)}; incomplete: {len(failed)}; X posts: 0")
     # Scheduled failures leave successful draft artifacts/ledger available for
