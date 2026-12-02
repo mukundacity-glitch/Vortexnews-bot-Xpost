@@ -26,3 +26,8 @@ and projected-goal facts share a release slot even when they are rendered on dif
 Conflicts are recorded on the draft receipt. A confirmed press-report timestamp is required before
 reserving the protected press sequence. Failed drafts remain eligible for retry until their
 official cutoff. Expired retries are recorded separately from successful drafts.
+
+Run the Central FPL draft scheduler manually with **full_preview** to render the implemented
+reports together. It uses official player and fixture data, the configured market input, and
+the most recently finalized gameweek for the personal review. Price preview checks the baseline
+without fabricating previous prices. The run publishes only repository build artifacts.
