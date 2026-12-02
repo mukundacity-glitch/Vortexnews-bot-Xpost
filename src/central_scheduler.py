@@ -7,7 +7,7 @@ from tools.press_early_preview import select_event, release_target
 
 ET = ZoneInfo("America/New_York")
 PREDEADLINE = ("press", "projected_pre", "players")
-ALL = (*PREDEADLINE, "availability_after", "availability_28h", "projected_after", "xgi", "price")
+ALL = (*PREDEADLINE, "availability_after", "availability_28h", "projected_after", "xgi", "price", "six_differentials")
 
 
 def new_state():
@@ -89,6 +89,23 @@ def plan(snapshot, state, now, *, preview=False):
             price_target -= timedelta(days=1)
         add("price",f"price:{price_target.date().isoformat()}",price_target,
             price_target+timedelta(days=1),int(event["event_id"]) if event else None)
+    # One Wednesday editorial draft; existing due reports have priority.
+    # Actual account-wide release spacing is a separate scheduler dependency.
+    if not preview and event and local.weekday() == 2:
+        start = datetime.combine(local.date(), time(14, 45), ET)
+        end = min(datetime.combine(local.date(), time(18), ET), event["deadline"])
+        key = f"six_differentials:{local.date().isoformat()}"
+        reservations = [target + timedelta(minutes=m) for m in (0, 20, 40)]
+        reservations += [max(event["previous"], event["deadline"]-timedelta(hours=28)),
+                         price_target, price_target+timedelta(minutes=20)]
+        if prior:
+            reservations.extend(finished+timedelta(hours=h) for h in (1, 4, 5))
+        recent = [r["generated_at"] for r in state["done"].values()
+                  if isinstance(r, dict) and r.get("generated_at")]
+        clear = all(abs(now - _utc(stamp)) >= timedelta(minutes=20) for stamp in recent)
+        clear = clear and all(abs(now - stamp) >= timedelta(minutes=20) for stamp in reservations)
+        if not jobs and clear:
+            add("six_differentials", key, start, end, gw)
     # Pre-deadline reports win resource contention. The same image may serve two
     # simultaneously due editions; do not issue duplicate market requests.
     order = {kind:i for i,kind in enumerate(ALL)}

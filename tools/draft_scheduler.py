@@ -164,6 +164,9 @@ def handlers(snapshot, *, preview=False):
             data=build(snapshot["bootstrap"],event,{"top_n":20})
             render(data,snapshot["bootstrap"],current.isoformat(),"America/New_York",directory)
             (directory/"caption.txt").write_text(caption(data),encoding="utf-8")
+        elif kind=="six_differentials":
+            from src.six_differentials import generate
+            generate(snapshot, gw, directory)
         elif kind=="price":
             from task2_price_watch import load_state,save_state,generate_price_post,official_price_snapshot,STATE_SCHEMA_VERSION
             price_state,error=load_state()
