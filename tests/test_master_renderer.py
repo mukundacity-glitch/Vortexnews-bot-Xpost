@@ -228,3 +228,24 @@ def test_shared_premium_palette_has_brand_anchor_and_accessible_light_accents():
     assert MINT == (0, 255, 135)
     assert GOLD == (214, 181, 109)
     assert all(max(color) >= 181 for color in (CYAN, MINT, GOLD, WHITE))
+
+
+def test_long_official_injury_field_fits_without_truncating(tmp_path, sources, no_network_assets, monkeypatch):
+    import src.rendering.engine as engine
+
+    note = "Ankle injury - 75% chance of playing – Unknown return date"
+    facts = {"subject_name": "Dynamic Player", "club_name": "Arsenal",
+             "injury_status": note, "availability_status": "Doubtful"}
+    wrapped = engine.fit_wrapped_text
+    seen = []
+
+    def capture(draw, value, *args, **kwargs):
+        result = wrapped(draw, value, *args, **kwargs)
+        if value == note:
+            seen.append(" ".join(result[1]))
+        return result
+
+    monkeypatch.setattr(engine, "fit_wrapped_text", capture)
+    renderer = MasterGraphicRenderer(sources)
+    renderer.render(decision(EventType.INJURY, facts), tmp_path / "injury.png")
+    assert seen == [note]

@@ -138,6 +138,7 @@ def test_portrait_reference_contract(data, tmp_path):
         assert image.getpixel((510, 350)) == (103, 221, 232)
         assert image.getpixel((650, 350)) == (134, 217, 147)
         assert image.getpixel((1000, 350)) == (199, 242, 179)
+        assert image.getpixel((745, 1858)) == (7, 20, 38)
         assert image.getpixel((50, 350)) == (22, 116, 208)
     assert "GW14 LIVE MARKET ODDS" in caption(rows, gw, stamp)
     assert "Odds as of Dec 01, 03:00 PM EST" in caption(rows, gw, stamp)

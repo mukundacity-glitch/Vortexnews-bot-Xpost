@@ -159,7 +159,7 @@ def handlers(snapshot, *, preview=False, state=None):
                 raise ValueError("Official deadline advanced during preparation")
             lead=72 if not preview else max(72, (event["deadline"]-current).total_seconds()/3600+1)
             result=press_plan(snapshot["bootstrap"],snapshot["fixtures"],current,lead_hours=lead)
-            if result["state"]=="no_fresh_team_news":
+            if preview and result["state"]=="no_fresh_team_news":
                 result={"state":"ready","gameweek":str(gw),"columns":([],[]),
                         "conference_completion_verified":False,"source":"Official FPL API"}
             if result["state"]!="ready" or str(result["gameweek"])!=str(gw):
