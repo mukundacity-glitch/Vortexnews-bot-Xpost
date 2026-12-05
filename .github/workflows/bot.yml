@@ -132,7 +132,7 @@ jobs:
 
       - name: Run bot
         id: run
-        if: steps.window.outputs.should_run == 'true' && vars.VERIFICATION_RECOVERY_COMPLETE == 'true' && github.ref == 'refs/heads/main'
+        if: steps.window.outputs.should_run == 'true' && vars.DISCORD_DRAFT_MODE == 'false' && vars.VERIFICATION_RECOVERY_COMPLETE == 'true' && github.ref == 'refs/heads/main'
         env:
           X_AUTH_TOKEN: ${{ secrets.X_AUTH_TOKEN }}
           X_CT0_TOKEN: ${{ secrets.X_CT0_TOKEN }}
@@ -185,11 +185,11 @@ jobs:
           path: data/last_run_status.json
 
       - name: Verification V2 shadow report
-        if: steps.window.outputs.should_run == 'true' && vars.VERIFICATION_RECOVERY_COMPLETE == 'true' && github.ref == 'refs/heads/main'
+        if: steps.window.outputs.should_run == 'true' && vars.DISCORD_DRAFT_MODE == 'false' && vars.VERIFICATION_RECOVERY_COMPLETE == 'true' && github.ref == 'refs/heads/main'
         run: python tools/v2_report.py || true
 
       - name: Persist state (dedup, daily count, deferred queue)
-        if: steps.window.outputs.should_run == 'true' && vars.VERIFICATION_RECOVERY_COMPLETE == 'true' && github.ref == 'refs/heads/main'
+        if: steps.window.outputs.should_run == 'true' && vars.DISCORD_DRAFT_MODE == 'false' && vars.VERIFICATION_RECOVERY_COMPLETE == 'true' && github.ref == 'refs/heads/main'
         run: |
           git config user.name "fpl-vortex-bot"
           git config user.email "bot@users.noreply.github.com"
@@ -246,7 +246,7 @@ jobs:
       # All preview changes remain in the ephemeral runner, never in production state.
       - name: Generate fresh verified graphics without X publishing
         id: graphics_preview
-        if: steps.verify_db.outcome == 'success' && vars.VERIFICATION_RECOVERY_COMPLETE != 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        if: steps.verify_db.outcome == 'success' && github.ref == 'refs/heads/main' && ((vars.DISCORD_DRAFT_MODE != 'false' && github.event_name == 'schedule') || (vars.VERIFICATION_RECOVERY_COMPLETE != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) || (vars.DISCORD_DRAFT_MODE != 'false' && github.event_name == 'workflow_dispatch'))
         env:
           ENABLE_AUTOPOST: 'false'
           DRY_RUN: 'true'
@@ -292,7 +292,7 @@ jobs:
           if len(cards) != status.get("draft_count") or len(cards) != status.get("queue_count"):
               raise SystemExit("::error::Not all verified candidates produced unique graphics.")
           if not cards:
-              raise SystemExit("::error::No new eligible graphics generated. Inspect FPL pipeline decisions; do not fabricate news.")
+              print('No new eligible stories; no fabricated drafts.')
           PY
 
       - name: Upload fresh graphic previews and captions
@@ -306,12 +306,21 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Send verified breaking drafts to Discord
+        if: success() && steps.graphics_preview.outcome == 'success' && github.ref == 'refs/heads/main' && vars.DISCORD_DRAFT_MODE != 'false' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+        run: |
+          git config user.name "fpl-vortex-drafts"
+          git config user.email "bot@users.noreply.github.com"
+          python -m tools.deliver_discord_drafts breaking fpl_drafts
+
       - name: Check X delivery result
         if: always() && steps.run.outcome == 'success'
         run: python tools/check_posting_result.py
 
       - name: List published posts with date and time
-        if: always() && steps.window.outputs.should_run == 'true' && vars.VERIFICATION_RECOVERY_COMPLETE == 'true' && github.ref == 'refs/heads/main'
+        if: always() && steps.window.outputs.should_run == 'true' && vars.DISCORD_DRAFT_MODE == 'false' && vars.VERIFICATION_RECOVERY_COMPLETE == 'true' && github.ref == 'refs/heads/main'
         continue-on-error: true
         env:
           X_POST_AUTH_TOKEN: ${{ secrets.X_POST_AUTH_TOKEN }}
