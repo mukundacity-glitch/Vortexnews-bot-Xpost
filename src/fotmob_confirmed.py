@@ -1,0 +1,176 @@
+"""Single-source adapter for the public FotMob Confirmed PL transfer list.
+
+The source's structured Confirmed dataset is the authority. Never use
+rumour feeds, general news, market values, or wording as confirmation.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from hashlib import sha256
+from html.parser import HTMLParser
+import json
+import re
+from zoneinfo import ZoneInfo
+
+import requests
+
+URL = "https://www.fotmob.com/leagues/47/transfers/premier-league/players"
+SOURCE_ID = "data.fotmob.confirmed"
+LEAGUE_ID = 47
+AGE = timedelta(hours=36)
+UK = ZoneInfo("Europe/London")
+MAX_BYTES = 8_000_000
+CONFIRMED_STATES = {"", "confirmed", "official", "completed", "done"}
+
+
+@dataclass(frozen=True)
+class ConfirmedMove:
+    key: str
+    name: str
+    origin: str
+    destination: str
+    kind: str
+    published: datetime
+    fee: str | None = None
+    term: str | None = None
+
+    def is_fresh(self, now: datetime) -> bool:
+        return timedelta(0) <= now - self.published <= AGE
+
+    def caption(self) -> str:
+        body = f"{self.name}: {self.origin} → {self.destination} ({self.kind.lower()})"
+        if self.fee:
+            body += f" • {self.fee}"
+        if self.term:
+            body += f" • {self.term}"
+        footer = "\nSource: FotMob Confirmed\n#FPL #PremierLeague #Transfers"
+        if len(body + footer) > 280:
+            body = f"{self.name}: {self.origin} → {self.destination} ({self.kind.lower()})"
+        return body + footer
+
+    def facts(self) -> dict:
+        return {"subject_name": self.name, "club_from_name": self.origin,
+                "club_to_name": self.destination, "transfer_kind": self.kind,
+                "fee": self.fee, "contract_length": self.term}
+
+
+class _NextData(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.inside = False
+        self.matches = 0
+        self.fragments: list[str] = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "script" and dict(attrs).get("id") == "__NEXT_DATA__":
+            self.inside = True
+            self.matches += 1
+
+    def handle_endtag(self, tag):
+        if tag == "script":
+            self.inside = False
+
+    def handle_data(self, data):
+        if self.inside:
+            self.fragments.append(data)
+
+
+def _time(value):
+    if not isinstance(value, str):
+        raise ValueError("Missing FotMob transfer time")
+    stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if stamp.tzinfo is None:
+        raise ValueError("Missing FotMob transfer timezone")
+    return stamp
+
+
+def _text(value, limit):
+    if not isinstance(value, str) or re.search(r"[<>\x00-\x1f\x7f#@]", value) or "://" in value:
+        return ""
+    clean = " ".join(value.split())
+    return clean if 0 < len(clean) <= limit else ""
+
+
+def parse_confirmed(html: str, now: datetime) -> list[ConfirmedMove]:
+    parser = _NextData()
+    parser.feed(html)
+    if parser.matches != 1:
+        raise ValueError("Missing FotMob Confirmed page data")
+    root = json.loads("".join(parser.fragments))["props"]["pageProps"]
+    detail = root.get("details") or {}
+    data = root.get("transfers") or {}
+    season = detail.get("selectedSeason")
+    if (detail.get("id") != LEAGUE_ID or data.get("type") != "league"
+            or not isinstance(data.get("data"), list)
+            or not isinstance(season, str) or not re.fullmatch(r"20\d\d/20\d\d", season)):
+        raise ValueError("Missing Confirmed Premier League transfer dataset")
+    league = next((r["data"] for r in (root.get("table") or [])
+                   if (r.get("data") or {}).get("leagueId") == LEAGUE_ID), {})
+    clubs = {row["id"] for row in (league.get("table") or {}).get("all", [])
+             if type(row.get("id")) is int and row["id"] > 0}
+    if len(clubs) != 20:
+        raise ValueError("FotMob Premier League team list is incomplete")
+
+    moves = {}
+    for row in data["data"]:
+        if (not isinstance(row, dict) or row.get("contractExtension") is True
+                or row.get("isRumour") is True or row.get("isRumor") is True
+                or row.get("isConfirmed") is False
+                or str(row.get("status") or "").strip().casefold() not in CONFIRMED_STATES):
+            continue
+        raw_kind = row.get("transferType")
+        kind = raw_kind.get("localizationKey") if isinstance(raw_kind, dict) else None
+        if kind not in {"on_loan", "contract"}:
+            continue
+        player, origin, dest = (row.get(k) for k in ("playerId", "fromClubId", "toClubId"))
+        if (any(type(n) is not int or n <= 0 for n in (player, origin, dest))
+                or origin == dest or not ({origin, dest} & clubs)):
+            continue
+        try:
+            date = _time(row.get("transferDate"))
+        except ValueError:
+            continue
+        if not timedelta(0) <= now - date <= AGE:
+            continue
+        name = _text(row.get("name"), 65)
+        source = _text(row.get("fromClubFullName"), 65)
+        target = _text(row.get("toClubFullName"), 65)
+        if not name or not source or not target or source.casefold() == target.casefold():
+            continue
+        loan = kind == "on_loan"
+        fee_data = row.get("fee")
+        fee_data = fee_data if isinstance(fee_data, dict) else {}
+        fee_type, amount = fee_data.get("localizedFeeText"), fee_data.get("value")
+        free = not loan and fee_type == "transfer_type_free_transfer"
+        fee = None
+        if (fee_type == "transfer_fee" and type(amount) is int and 0 < amount <= 2_000_000_000
+                and row.get("amountEuroEstimated") is None and fee_data.get("isEstimate") is not True):
+            fee = f"€{amount:,}"
+        term = None
+        try:
+            end = _time(row.get("toDate"))
+            if date < end <= date + timedelta(days=365 * 12):
+                term = f"Through {end.astimezone(UK):%b %Y}"
+        except ValueError:
+            pass
+        try:
+            effective = _time(row.get("fromDate")).astimezone(UK).date()
+        except ValueError:
+            effective = date.astimezone(UK).date()
+        ident = "fotmob47-" + sha256(f"{effective}|{player}|{origin}|{dest}|{loan}".encode()).hexdigest()[:28]
+        deal = "Loan" if loan else "Free transfer" if free else "Permanent transfer"
+        moves.setdefault(ident, ConfirmedMove(ident, name, source, target, deal, date, fee, term))
+    return sorted(moves.values(), key=lambda move: (move.published, move.key), reverse=True)
+
+
+def fetch_confirmed(now: datetime | None = None) -> list[ConfirmedMove]:
+    with requests.get(URL, timeout=(10, 15), stream=True, allow_redirects=False) as response:
+        if response.status_code != 200:
+            raise ValueError(f"FotMob Confirmed returned HTTP {response.status_code}")
+        payload = bytearray()
+        for chunk in response.iter_content(65_536):
+            payload.extend(chunk)
+            if len(payload) > MAX_BYTES:
+                raise ValueError("FotMob Confirmed page too large")
+    return parse_confirmed(payload.decode("utf-8"), now or datetime.now(timezone.utc))

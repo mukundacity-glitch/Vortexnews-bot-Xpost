@@ -112,17 +112,22 @@ def publication(monkeypatch, tmp_path):
                       "web_name": "Welbeck", "team": 2}],
     }
     runtime = VerificationRuntime(fpl_data=fpl, database_path=tmp_path / "v2.sqlite3")
+    now = datetime.now(timezone.utc).isoformat()
+    element = fpl["elements"][0]
+    element.update(code=101, status="i", news="Hamstring injury.", news_added=now,
+                   chance_of_playing_this_round=0)
+    item = main.fetch_fpl_injury_news(fpl)[0]
     decision = runtime.verify_observations([{
         "document": {
-            "title": "Chelsea sign Danny Welbeck from Brighton",
-            "summary": "Chelsea sign Danny Welbeck from Brighton",
-            "source_url": "https://www.chelseafc.com/en/news/article/welbeck",
-            "source_id": "club.chelsea", "source_hint": "club.chelsea",
-            "transport": "DIRECT_RSS", "configured_direct_feed": True,
-            "declared_sport": "football", "created_at": datetime.now(timezone.utc).isoformat(),
+            **item, "summary": element["news"],
+            "source_url": "https://fantasy.premierleague.com/api/bootstrap-static/",
+            "source_id": "official.fpl", "source_hint": "official.fpl",
+            "transport": "DIRECT_API", "configured_direct_feed": True,
+            "declared_sport": "football",
+            "metadata": {"structured_official": True, "structured_source": "FPL_BOOTSTRAP",
+                         "competition_id": "competition:premier-league"},
         },
-        "legacy_story": {"player": "Danny Welbeck", "event": "transfer",
-                         "from_club": "Brighton", "to_club": "Chelsea", "stage": 4},
+        "legacy_story": item["_fpl_pre_built"],
     }])
     assert decision.may_publish
     image = tmp_path / "existing-card.png"
@@ -135,8 +140,8 @@ def publication(monkeypatch, tmp_path):
     monkeypatch.setattr(main, "move_to_posted", lambda item: None)
     item = {
         "id": "verified-source-item", "key": "v2_" + decision.story_id,
-        "player": "Danny Welbeck", "event": "transfer", "stage": 4,
-        "sources": ["club.chelsea"], "draft_image": str(image),
+        "player": "Danny Welbeck", "event": "injury", "stage": 4,
+        "sources": ["official.fpl"], "draft_image": str(image),
         "_v2_verified": True, "_v2_decision": decision.to_dict(),
     }
     data = main.load_data()

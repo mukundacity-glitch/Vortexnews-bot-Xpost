@@ -1,21 +1,12 @@
 # FPL Vortex — Verified Premier League News Bot
 
-This repository reads player availability news from the **official Fantasy Premier League API** and publishes only records that pass **Verification Engine V2**.
+The live news bot accepts two sources only: **official FPL API** for injuries and suspensions, and **FotMob Confirmed** for completed Premier League transfers. The separate draft scheduler does not publish to X.
 
 ## Live data policy
 
-The live publisher uses **only** the official FPL `bootstrap-static` API,
-specifically each player's current `news`, `news_added`, `status` and
-availability fields. RSS, Google News, club feeds, social posts, X searches,
-third-party sports feeds and external article enrichment are not used for live
-discovery.
-
-Only FPL API injury and suspension updates are eligible for this live feed.
-FPL's public API is not a complete transfer-news or manager press-conference
-service, so the bot must not invent transfer confirmations, quotes, return
-dates or other missing facts. Unavailable/not-in-squad statuses are not labelled
-as injuries unless the FPL news text contains an explicit medical/fitness cue.
-Stale, undated, ambiguous or unsupported records fail closed.
+- **Official FPL availability:** structured player news and status from `bootstrap-static`. An unavailable player isn't called injured without explicit injury evidence.
+- **FotMob Confirmed transfers:** structured rows on the [Premier League Confirmed list](https://www.fotmob.com/leagues/47/transfers/premier-league/players). Confirmed permanent, free and loan moves are eligible when at least one club is in the league. No second source, confidence score or waiting period is used to confirm the transfer. Rumours, stale rows, duplicates and malformed rows are excluded; missing fees or terms aren't guessed.
+- No RSS, Google News, club feeds, journalist feeds or social searches authorize live posts. The old verification registry remains for historical records and manual previews, not live source discovery.
 
 Captions use British English, no more than **280 characters**, and exactly
 **three relevant SEO hashtags**. Player portraits, club badges and fallback
@@ -54,29 +45,9 @@ You can also disable the `FPL Vortex Bot` workflow in the Actions UI.
 
 ## Production behavior
 
-The scheduled GitHub workflow checks the official FPL API every 20 minutes.
-Only fresh, dated injury/suspension news from FPL player records can enter the
-live publisher. A poll with no qualifying change creates no post.
+The scheduled GitHub workflow checks both approved news sources. No qualifying change means no post. FPL availability and FotMob transfers can proceed independently if the other feed is unavailable. An X post is recorded only after X confirms a real post ID.
 
-- The source of live news is `https://fantasy.premierleague.com/api/bootstrap-static/`.
-- Only FPL API injury/suspension facts are eligible; transfer and press-conference
-  stories are not invented from unrelated sources.
-- Captions are British English, maximum 280 characters, with exactly three
-  relevant hashtags: FPL, the news category and the affected club.
-- Every post graphic uses one of the uploaded landscape FPL VORTEX templates.
-- Real player portraits, kits and club badges come only from official FPL/PL
-  asset endpoints; missing assets are omitted.
-- The existing verification gates, duplicate ledger, daily/hourly caps and X
-  safety cooldowns remain mandatory.
-- X delivery must be confirmed with a real post ID before a post is reported
-  as published. Authentication failures still require refreshed X cookies.
-
-### Press-conference and transfer coverage
-
-The live publisher intentionally does not post transfer rumours or manager
-press-conference quotes. The public FPL API does not provide a complete,
-authoritative feed for those categories. No separate external press-conference
-workflow is active in this FPL-only publishing path.
+The existing duplicate ledger, posting caps, account cooldowns and recovery controls remain in place. If GitHub reports that recovery mode is active, the run intentionally creates previews only; neither news source can post while recovery mode is active.
 
 ## Architecture
 
@@ -97,8 +68,7 @@ workflow is active in this FPL-only publishing path.
 - `src/renderer.py` — legacy compatibility stubs and image-blank safety only
 
 The legacy regex parser in `main.py` supplies candidate hints only. It has no live
-publication authority; `post_item()` rejects every item without a serialized V2
-decision whose critical gates all remain `PASS`.
+publication authority. Live availability still needs an intact official FPL decision; live transfers must match a fresh FotMob Confirmed row fetched during the same run.
 
 ## Configuration
 

@@ -495,7 +495,10 @@ class MasterGraphicRenderer:
             values.append(Field("STATUS", reported_status_label(decision.status, facts), "status"))
         elif len(values) < 3:
             status = str(getattr(decision.status, "value", decision.status) or "OFFICIAL").upper()
-            values.append(Field("STATUS", "OFFICIAL" if status in {"OFFICIAL", "COMPLETED"} else status, "status"))
+            label = "FOTMOB CONFIRMED" if getattr(decision, "authority_kind", None) == "fotmob_confirmed" else (
+                "OFFICIAL" if status in {"OFFICIAL", "COMPLETED"} else status
+            )
+            values.append(Field("STATUS", label, "status"))
         visible_values = values[:3]
         row_boxes = stacked_rects((inner_x1, y, inner_x2, y2), len(visible_values), gap=20)
         accents = (GOLD, MAGENTA, CYAN)
@@ -824,6 +827,8 @@ class MasterGraphicRenderer:
 
     def _visible_footer_source(self, decision: VerificationDecision) -> str:
         ids = set(decision.authority_source_ids or decision.source_ids)
+        if ids == {"data.fotmob.confirmed"}:
+            return "FOTMOB CONFIRMED"
         if "official.fpl" in ids:
             return "FPL API"
         if "official.premier_league" in ids:
