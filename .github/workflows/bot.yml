@@ -134,36 +134,24 @@ jobs:
         id: run
         if: steps.window.outputs.should_run == 'true' && vars.VERIFICATION_RECOVERY_COMPLETE == 'true' && github.ref == 'refs/heads/main'
         env:
-          X_AUTH_TOKEN: ${{ secrets.X_AUTH_TOKEN }}
-          X_CT0_TOKEN: ${{ secrets.X_CT0_TOKEN }}
-          X_POST_AUTH_TOKEN: ${{ secrets.X_POST_AUTH_TOKEN }}
-          X_POST_CT0_TOKEN: ${{ secrets.X_POST_CT0_TOKEN }}
-          ENABLE_AUTOPOST: ${{ vars.ENABLE_AUTOPOST || 'true' }}
+          X_PUBLISHER: buffer
+          BUFFER_X_API_KEY: ${{ secrets.BUFFER_X_API_KEY }}
+          BUFFER_X_MODE: ${{ vars.BUFFER_X_MODE }}
+          ENABLE_AUTOPOST: ${{ vars.ENABLE_AUTOPOST != 'false' && (vars.BUFFER_X_MODE == 'live' || (vars.BUFFER_X_MODE == 'canary' && github.event_name == 'workflow_dispatch')) && 'true' || 'false' }}
           VERIFICATION_V2_LIVE: ${{ vars.VERIFICATION_V2_LIVE || 'true' }}
           DRY_RUN: ${{ vars.DRY_RUN || 'false' }}
           VERIFICATION_V2_ALLOW_DB_REBUILD: ${{ vars.VERIFICATION_V2_ALLOW_DB_REBUILD }}
           LIVE_EVENT_SCOPE: injury,suspension
           FOTMOB_CONFIRMED_TRANSFERS: 'true'
           SAVE_DRAFTS_TO_DISK: false
-          MAX_POSTS_PER_RUN: 2
+          MAX_POSTS_PER_RUN: ${{ vars.BUFFER_X_MODE == 'live' && 2 || 1 }}
           MAX_POSTS_PER_HOUR: 4
           DAILY_POST_LIMIT: 16
           POST_JITTER_MIN_S: 90
           POST_JITTER_MAX_S: 240
           COOLDOWN_FLAGGED_MIN: 180
           COOLDOWN_RATELIMIT_MIN: 30
-        run: |
-          set +e
-          python main.py
-          code=$?
-          if [ $code -ne 0 ]; then
-            echo "First attempt failed (exit $code) — retrying once after 30s"
-            sleep 30
-            python main.py
-            code=$?
-          fi
-          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
-          exit $code
+        run: python -u main.py
 
       - name: Save generated cards for inspection
         if: always() && steps.window.outputs.should_run == 'true'
@@ -311,11 +299,3 @@ jobs:
       - name: Check X delivery result
         if: always() && steps.run.outcome == 'success'
         run: python tools/check_posting_result.py
-
-      - name: List published posts with date and time
-        if: always() && steps.window.outputs.should_run == 'true' && vars.VERIFICATION_RECOVERY_COMPLETE == 'true' && github.ref == 'refs/heads/main'
-        continue-on-error: true
-        env:
-          X_POST_AUTH_TOKEN: ${{ secrets.X_POST_AUTH_TOKEN }}
-          X_POST_CT0_TOKEN: ${{ secrets.X_POST_CT0_TOKEN }}
-        run: python tools/check_x_posting.py
