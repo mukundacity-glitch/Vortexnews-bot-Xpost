@@ -136,9 +136,12 @@ class BufferX:
         return aid
 
     async def submit(self, text, media_id):
+        ids = [media_id] if isinstance(media_id, str) else list(media_id)
+        if not 1 <= len(ids) <= 4 or len(set(ids)) != len(ids):
+            raise BufferRejected("X requires one to four distinct images")
         data = await self._gql(CREATE, {"channelId": CHANNEL, "text": text,
                                 "schedulingType": "automatic", "mode": "shareNow",
-                                "assets": [{"image": {"id": media_id}}]}, "publish")
+                                "assets": [{"image": {"id": value}} for value in ids]}, "publish")
         result = data.get("createPost")
         if not isinstance(result, dict):
             raise BufferError("Buffer gave no publishing receipt; do not retry")

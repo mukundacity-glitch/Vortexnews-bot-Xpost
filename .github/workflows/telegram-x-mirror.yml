@@ -1,0 +1,32 @@
+name: Mirror confirmed Telegram posts to X
+on:
+  workflow_dispatch: {}
+  schedule:
+    - cron: '9,24,39,54 * * * *'
+permissions:
+  contents: read
+concurrency:
+  group: fpl-telegram-x-only
+  cancel-in-progress: false
+jobs:
+  publish-verified-editions:
+    if: github.ref == 'refs/heads/main' && vars.X_MIRROR_START_AT != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt
+      - name: Verify Telegram receipts and publish only to X
+        env:
+          BUFFER_X_API_KEY: ${{ secrets.BUFFER_X_API_KEY }}
+          TELEGRAM_X_ARTIFACT_READER: ${{ secrets.TELEGRAM_X_ARTIFACT_READER }}
+          X_MIRROR_START_AT: ${{ vars.X_MIRROR_START_AT }}
+        run: python -u -m src.telegram_mirror_worker
