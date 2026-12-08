@@ -1,6 +1,6 @@
 {
   "daily": {
-    "date": "2026-12-02",
+    "date": "2026-12-08",
     "count": 0,
     "limit": 16
   },
@@ -9515,36 +9515,41 @@
     "831": "a"
   },
   "last_read_health": {
-    "feeds_total": 1,
-    "feeds_succeeded": 1,
+    "feeds_total": 2,
+    "feeds_succeeded": 2,
     "feeds_failed": 0,
     "fail_ratio": 0.0,
     "failures": [],
-    "at": "2026-12-02T16:48:36.076146+00:00",
-    "source_policy": "official_fpl_api_only",
+    "at": "2026-12-08T01:57:56.629364+00:00",
+    "source_policy": "fpl_api_and_fotmob_confirmed",
     "pipeline": {
-      "items_read": 6,
+      "items_read": 18,
       "items_by_feed": {
-        "official.fpl.bootstrap": 6
+        "official.fpl.bootstrap": 18
       },
       "items_by_source": {
-        "official.fpl": 6
+        "official.fpl": 18,
+        "data.fotmob.confirmed": 0
       },
       "outcomes": {},
-      "groups_verified": 6,
+      "groups_verified": 18,
       "decisions": {
-        "PUBLISH:INJURY": 4,
-        "REJECT:UNKNOWN": 2
+        "PUBLISH:INJURY": 8,
+        "PUBLISH:SUSPENSION": 5,
+        "REJECT:UNKNOWN": 3,
+        "DUPLICATE:INJURY": 2
       },
       "failed_gates": {
-        "event_classification": 2,
-        "entity_validation": 2
+        "event_classification": 3,
+        "entity_validation": 3,
+        "database_consistency": 2,
+        "story_progression": 2
       },
-      "ready_count": 4,
+      "ready_count": 13,
       "ready_authority_sources": {
-        "official.fpl": 4
+        "official.fpl": 13
       },
-      "source_policy": "official_fpl_api_only"
+      "source_policy": "fpl_api_and_fotmob_confirmed"
     }
   },
   "posted_hashes": [
@@ -24361,60 +24366,6 @@
       ],
       "last_seen": "2026-11-30T20:42:45.794055+00:00"
     },
-    "01aabf2c77536a2d7121479fa03696ed": {
-      "decision": "REJECT",
-      "event": "UNKNOWN",
-      "status": "UNKNOWN",
-      "reasons": [
-        "event_classification:conflicting or missing event classifications",
-        "entity_validation:mandatory person/club identity or relationship is unresolved",
-        "sport_validation:football was not positively established",
-        "league_validation:no active Premier League relationship",
-        "source_provenance:no verified authoritative source yet",
-        "source_url:authoritative source URL missing",
-        "event_status:status=UNKNOWN; publishable=False",
-        "official_confirmation:media/journalist evidence remains pending",
-        "mandatory_facts:missing=[]; unsupported=[]",
-        "temporal_consistency:awaiting authoritative timestamp"
-      ],
-      "last_seen": "2026-11-29T12:46:11.172714+00:00"
-    },
-    "fca55bd64db35dd030b813c5435bd62f": {
-      "decision": "REJECT",
-      "event": "UNKNOWN",
-      "status": "UNKNOWN",
-      "reasons": [
-        "event_classification:conflicting or missing event classifications",
-        "entity_validation:mandatory person/club identity or relationship is unresolved",
-        "sport_validation:football was not positively established",
-        "league_validation:no active Premier League relationship",
-        "source_provenance:no verified authoritative source yet",
-        "source_url:authoritative source URL missing",
-        "event_status:status=UNKNOWN; publishable=False",
-        "official_confirmation:media/journalist evidence remains pending",
-        "mandatory_facts:missing=[]; unsupported=[]",
-        "temporal_consistency:awaiting authoritative timestamp"
-      ],
-      "last_seen": "2026-11-29T12:46:11.269323+00:00"
-    },
-    "3421d816bd2d599f4ff662fe17fc4e8a": {
-      "decision": "REJECT",
-      "event": "UNKNOWN",
-      "status": "UNKNOWN",
-      "reasons": [
-        "event_classification:conflicting or missing event classifications",
-        "entity_validation:mandatory person/club identity or relationship is unresolved",
-        "sport_validation:football was not positively established",
-        "league_validation:no active Premier League relationship",
-        "source_provenance:no verified authoritative source yet",
-        "source_url:authoritative source URL missing",
-        "event_status:status=UNKNOWN; publishable=False",
-        "official_confirmation:media/journalist evidence remains pending",
-        "mandatory_facts:missing=[]; unsupported=[]",
-        "temporal_consistency:awaiting authoritative timestamp"
-      ],
-      "last_seen": "2026-11-29T12:46:11.369726+00:00"
-    },
     "7c142f9f2d237a9d09ee897faed6dd98": {
       "decision": "REJECT",
       "event": "UNKNOWN",
@@ -24432,42 +24383,6 @@
         "overall_confidence:noncompensatory weighted confidence=0.000"
       ],
       "last_seen": "2026-11-30T20:42:27.741638+00:00"
-    },
-    "2ed501dc392e01c298b3c3e8d31bc09b": {
-      "decision": "REJECT",
-      "event": "UNKNOWN",
-      "status": "UNKNOWN",
-      "reasons": [
-        "event_classification:conflicting or missing event classifications",
-        "entity_validation:mandatory person/club identity or relationship is unresolved",
-        "sport_validation:football was not positively established",
-        "source_provenance:no verified authoritative source yet",
-        "source_url:authoritative source URL missing",
-        "event_status:status=UNKNOWN; publishable=False",
-        "official_confirmation:media/journalist evidence remains pending",
-        "mandatory_facts:missing=[]; unsupported=[]",
-        "temporal_consistency:awaiting authoritative timestamp",
-        "source_reliability:minimum authoritative reliability=0.000"
-      ],
-      "last_seen": "2026-11-29T12:46:11.566545+00:00"
-    },
-    "908f2bddb28475f71e05fba57dba8edb": {
-      "decision": "REJECT",
-      "event": "UNKNOWN",
-      "status": "UNKNOWN",
-      "reasons": [
-        "event_classification:conflicting or missing event classifications",
-        "entity_validation:mandatory person/club identity or relationship is unresolved",
-        "sport_validation:football was not positively established",
-        "source_provenance:no verified authoritative source yet",
-        "source_url:authoritative source URL missing",
-        "event_status:status=UNKNOWN; publishable=False",
-        "official_confirmation:media/journalist evidence remains pending",
-        "mandatory_facts:missing=[]; unsupported=[]",
-        "temporal_consistency:awaiting authoritative timestamp",
-        "source_reliability:minimum authoritative reliability=0.000"
-      ],
-      "last_seen": "2026-11-29T12:46:11.662484+00:00"
     },
     "58e8be0e0affd92778042a6f5fef3291": {
       "decision": "REJECT",
@@ -29380,6 +29295,82 @@
         "overall_confidence:noncompensatory weighted confidence=0.000"
       ],
       "last_seen": "2026-11-30T20:42:52.875616+00:00"
+    },
+    "8a6bdbd7a5976247e02eaf4f201a6add": {
+      "decision": "REJECT",
+      "event": "UNKNOWN",
+      "status": "UNKNOWN",
+      "reasons": [
+        "event_classification:conflicting or missing event classifications",
+        "entity_validation:mandatory person/club identity or relationship is unresolved",
+        "source_provenance:no verified authoritative source yet",
+        "source_url:authoritative source URL missing",
+        "event_status:status=UNKNOWN; publishable=False",
+        "official_confirmation:media/journalist evidence remains pending",
+        "mandatory_facts:missing=[]; unsupported=[]",
+        "temporal_consistency:awaiting authoritative timestamp",
+        "source_reliability:minimum authoritative reliability=0.000",
+        "overall_confidence:noncompensatory weighted confidence=0.000"
+      ],
+      "last_seen": "2026-12-08T01:57:57.269653+00:00"
+    },
+    "ed63d3a8de21765e4a861473d19d2538": {
+      "decision": "REJECT",
+      "event": "UNKNOWN",
+      "status": "UNKNOWN",
+      "reasons": [
+        "event_classification:conflicting or missing event classifications",
+        "entity_validation:mandatory person/club identity or relationship is unresolved",
+        "source_provenance:no verified authoritative source yet",
+        "source_url:authoritative source URL missing",
+        "event_status:status=UNKNOWN; publishable=False",
+        "official_confirmation:media/journalist evidence remains pending",
+        "mandatory_facts:missing=[]; unsupported=[]",
+        "temporal_consistency:awaiting authoritative timestamp",
+        "source_reliability:minimum authoritative reliability=0.000",
+        "overall_confidence:noncompensatory weighted confidence=0.000"
+      ],
+      "last_seen": "2026-12-08T01:57:57.357391+00:00"
+    },
+    "9c0a3b7a4c506b344938b96fce11e9f4": {
+      "decision": "DUPLICATE",
+      "event": "INJURY",
+      "status": "OFFICIAL",
+      "reasons": [
+        "database_consistency:identical verified facts already published",
+        "story_progression:identical verified facts already published",
+        "overall_confidence:noncompensatory weighted confidence=0.000"
+      ],
+      "last_seen": "2026-12-08T01:57:57.626552+00:00"
+    },
+    "1758729982b9bc3a077586c1c81086b5": {
+      "decision": "DUPLICATE",
+      "event": "INJURY",
+      "status": "OFFICIAL",
+      "reasons": [
+        "database_consistency:identical verified facts already published",
+        "story_progression:identical verified facts already published",
+        "overall_confidence:noncompensatory weighted confidence=0.000"
+      ],
+      "last_seen": "2026-12-08T01:57:57.989792+00:00"
+    },
+    "cc8e545524348dd2382d20f1c7b20f79": {
+      "decision": "REJECT",
+      "event": "UNKNOWN",
+      "status": "UNKNOWN",
+      "reasons": [
+        "event_classification:conflicting or missing event classifications",
+        "entity_validation:mandatory person/club identity or relationship is unresolved",
+        "source_provenance:no verified authoritative source yet",
+        "source_url:authoritative source URL missing",
+        "event_status:status=UNKNOWN; publishable=False",
+        "official_confirmation:media/journalist evidence remains pending",
+        "mandatory_facts:missing=[]; unsupported=[]",
+        "temporal_consistency:awaiting authoritative timestamp",
+        "source_reliability:minimum authoritative reliability=0.000",
+        "overall_confidence:noncompensatory weighted confidence=0.000"
+      ],
+      "last_seen": "2026-12-08T01:57:58.078537+00:00"
     }
   },
   "posted_v2_fingerprints": [
