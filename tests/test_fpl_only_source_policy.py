@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 from PIL import Image
 
 from src.rendering import assets
@@ -40,8 +42,17 @@ def test_player_image_uses_only_official_fpl_portrait(monkeypatch):
 
 
 
-def test_unavailable_status_is_not_automatically_called_an_injury():
-    from main import fetch_fpl_injury_news
+def test_unavailable_status_is_not_automatically_called_an_injury(monkeypatch):
+    import main
+
+    class FixedClock(datetime):
+        instant = datetime(2026, 11, 30, 12, tzinfo=timezone.utc)
+
+        @classmethod
+        def now(cls, tz=None):
+            return cls.instant.astimezone(tz) if tz else cls.instant.replace(tzinfo=None)
+
+    monkeypatch.setattr(main, "datetime", FixedClock)
 
     payload = {
         "teams": [{"id": 1, "name": "Arsenal", "short_name": "ARS"}],
@@ -72,11 +83,16 @@ def test_unavailable_status_is_not_automatically_called_an_injury():
             },
         ],
     }
-    rows = fetch_fpl_injury_news(payload)
+    rows = main.fetch_fpl_injury_news(payload)
     assert [row["_fpl_pre_built"]["player"] for row in rows] == [
         "Player Two", "Player Four",
     ]
     assert all(row["_fpl_pre_built"]["event"] == "injury" for row in rows)
+
+    # The same verified injuries must still be rejected after the live age limit.
+    FixedClock.instant = datetime(2026, 12, 7, 12, tzinfo=timezone.utc)
+    assert main.fetch_fpl_injury_news(payload) == []
+
 
 
 
