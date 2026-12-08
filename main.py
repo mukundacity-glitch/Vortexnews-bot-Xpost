@@ -29,6 +29,10 @@ from src.verifier import reset_x_search_health, x_search_health
 from src.rejection_log import log_rejection
 from src.x_delivery import UnconfirmedPostError, create_tweet_confirmed
 from src.availability_receipts import published_updates, update_id
+from src import fotmob_confirmed
+from src.verification.models import EventStatus, EventType
+from types import SimpleNamespace
+from requests import RequestException
 from src.verification import (
     RuntimeUnavailable as V2RuntimeUnavailable,
     VerificationDecision as V2VerificationDecision,
@@ -1801,33 +1805,82 @@ def in_cooldown(data) -> bool:
     except Exception:
         return False
 
+_LIVE_FOTMOB_MOVES: dict[str, fotmob_confirmed.ConfirmedMove] = {}
+
+
+def _fotmob_move(item):
+    if item.get("_fotmob_confirmed") is not True:
+        return None
+    move = _LIVE_FOTMOB_MOVES.get(item.get("id"))
+    return move if move and move.is_fresh(datetime.now(timezone.utc)) else None
+
+
+def _fotmob_item(move):
+    return {
+        "id": move.key, "key": move.key, "player": move.name, "display_name": move.name,
+        "from_club": move.origin, "to_club": move.destination,
+        "from_key": resolve_club_key(move.origin), "to_key": resolve_club_key(move.destination),
+        "event": "loan" if move.kind == "Loan" else "transfer",
+        "stage": 4, "sources": [fotmob_confirmed.SOURCE_ID], "mode": "confirmed",
+        "source_url": fotmob_confirmed.URL, "created_at": move.published.isoformat(),
+        "fee": move.fee, "contract": move.term, "transfer_kind": move.kind,
+        "_fotmob_confirmed": True,
+    }
+
+
+def _render_fotmob_move(move, path, fpl=None):
+    # Only called with a move from this process's fetched Confirmed list.
+    # No legacy source, confidence score, waiting period or corroborator.
+    preview = SimpleNamespace(
+        may_publish=True, event_type=EventType.TRANSFER, status=EventStatus.COMPLETED,
+        verified_facts=move.facts(), authority_kind="fotmob_confirmed",
+        authority_source_ids=[fotmob_confirmed.SOURCE_ID], source_ids=[fotmob_confirmed.SOURCE_ID],
+        created_at=move.published.isoformat(),
+    )
+    return MasterGraphicRenderer(_VERIFICATION_RUNTIME.sources, fpl_data=fpl).render(preview, path)
+
+
 async def post_item(post_client, item, data):
-    # HARD AUTHORITY BOUNDARY: legacy candidates can never reach X. The signed
-    # V2 decision object must still have every critical gate in PASS state.
-    if not item.get("_v2_verified") or _VERIFICATION_RUNTIME is None:
-        print(f"  POST BLOCKED (missing_v2_authority): {item.get('player')!r}")
-        return False
-    try:
-        v2_decision = V2VerificationDecision.from_dict(item["_v2_decision"])
-    except Exception as exc:
-        print(f"  POST BLOCKED (invalid_v2_decision:{exc}): {item.get('player')!r}")
-        return False
-    if not v2_decision.may_publish:
-        print(f"  POST BLOCKED (v2_critical_gate_not_passed): {item.get('player')!r}")
-        return False
-    if not _VERIFICATION_RUNTIME.decision_integrity_ok(v2_decision):
-        print(f"  POST BLOCKED (v2_decision_integrity): {item.get('player')!r}")
-        return False
-    if _VERIFICATION_RUNTIME.repository.has_publication_fingerprint(v2_decision.fingerprint):
-        print(f"  POST BLOCKED (v2_database_duplicate): {item.get('player')!r}")
-        return False
-    # Never trust a caption carried from a mutable queue file; deterministically
-    # regenerate it from the verified fact set immediately before posting.
-    try:
-        item["draft_caption"] = _VERIFICATION_RUNTIME.renderer.render(v2_decision)
-    except Exception as exc:
-        print(f"  POST BLOCKED (v2_render:{exc}): {item.get('player')!r}")
-        return False
+    transfer = _fotmob_move(item)
+    v2_decision = None
+    if item.get("_fotmob_confirmed"):
+        if transfer is None or _VERIFICATION_RUNTIME is None:
+            print("  POST BLOCKED (missing fresh FotMob Confirmed decision)")
+            return False
+        item.update(_fotmob_item(transfer))
+        item["draft_caption"] = transfer.caption()
+    else:
+        # HARD AUTHORITY BOUNDARY: legacy candidates can never reach X. The signed
+        # V2 decision object must still have every critical gate in PASS state.
+        if not item.get("_v2_verified") or _VERIFICATION_RUNTIME is None:
+            print(f"  POST BLOCKED (missing_v2_authority): {item.get('player')!r}")
+            return False
+        try:
+            v2_decision = V2VerificationDecision.from_dict(item["_v2_decision"])
+        except Exception as exc:
+            print(f"  POST BLOCKED (invalid_v2_decision:{exc}): {item.get('player')!r}")
+            return False
+        if not v2_decision.may_publish:
+            print(f"  POST BLOCKED (v2_critical_gate_not_passed): {item.get('player')!r}")
+            return False
+        if not _VERIFICATION_RUNTIME.decision_integrity_ok(v2_decision):
+            print(f"  POST BLOCKED (v2_decision_integrity): {item.get('player')!r}")
+            return False
+        if (set(v2_decision.authority_source_ids or v2_decision.source_ids) != {"official.fpl"}
+                or v2_decision.event_type not in {EventType.INJURY, EventType.SUSPENSION}
+                or v2_decision.source_url != "https://fantasy.premierleague.com/api/bootstrap-static/"):
+            print("  POST BLOCKED (source or event outside live FPL/FotMob policy)")
+            return False
+        if _VERIFICATION_RUNTIME.repository.has_publication_fingerprint(v2_decision.fingerprint):
+            print(f"  POST BLOCKED (v2_database_duplicate): {item.get('player')!r}")
+            return False
+        # Never trust a caption carried from a mutable queue file; deterministically
+        # regenerate it from the verified fact set immediately before posting.
+        try:
+            item["draft_caption"] = _VERIFICATION_RUNTIME.renderer.render(v2_decision)
+        except Exception as exc:
+            print(f"  POST BLOCKED (v2_render:{exc}): {item.get('player')!r}")
+            return False
 
     # Refresh dedup memory from origin/main right before checking — a long
     # or queued run can be posting minutes-to-hours after job start, and
@@ -1843,25 +1896,38 @@ async def post_item(post_client, item, data):
         print(f"  POST BLOCKED (official_fpl_update_already_published): {item.get('player')!r}")
         return False
 
-    dup, dreason = is_duplicate_content(item, data)
+    if transfer is not None:
+        # A precise event key covers repeat polls, fee corrections and reruns
+        # without suppressing a different move for that same player.
+        dup, dreason = transfer.key in data.get("posted_ids", []), "fotmob_transfer_already_published"
+    else:
+        dup, dreason = is_duplicate_content(item, data)
     if dup:
         print(f"  POST BLOCKED (duplicate:{dreason}): {item.get('player')!r}")
         if item.get("id") and item["id"] not in data["posted_ids"]:
             data["posted_ids"].append(item["id"]); save_data(data)
         return False
-    image_path = item.get("draft_image") or str(PENDING_DIR / f"{_slug(item)}.png")
+    image_path = (str(PENDING_DIR / f"{_slug(item)}.png") if transfer is not None
+                  else item.get("draft_image") or str(PENDING_DIR / f"{_slug(item)}.png"))
     caption = item["draft_caption"]
 
     def _img_ok():
-        return os.path.exists(image_path) and os.path.getsize(image_path) >= 1000
+        path = Path(image_path)
+        if not path.is_file() or path.stat().st_size < 1000:
+            return False
+        return transfer is None or hashlib.sha256(path.read_bytes()).hexdigest() == item.get("_fotmob_image_sha256")
 
     if not _img_ok():
         print(f"  [IMG] V2 card missing — regenerating from verified facts: {item.get('player')!r}")
         try:
-            create_verified_card(
-                v2_decision, _VERIFICATION_RUNTIME.sources, image_path,
-                require_fpl_visuals=True,
-            )
+            if transfer is not None:
+                _render_fotmob_move(transfer, image_path)
+                item["_fotmob_image_sha256"] = hashlib.sha256(Path(image_path).read_bytes()).hexdigest()
+            else:
+                create_verified_card(
+                    v2_decision, _VERIFICATION_RUNTIME.sources, image_path,
+                    require_fpl_visuals=True,
+                )
         except Exception as e:
             print(f"  [IMG] verified-card regeneration raised: {e}")
     if not _img_ok():
@@ -1901,10 +1967,11 @@ async def post_item(post_client, item, data):
             print(f"  [X-SAFETY] DUPLICATE (187) — already on X; recording dedup, will not retry: {item.get('player')!r}")
             if item.get("id") and item["id"] not in data["posted_ids"]:
                 data["posted_ids"].append(item["id"])
-            try:
-                _VERIFICATION_RUNTIME.repository.mark_published(v2_decision)
-            except Exception:
-                pass
+            if v2_decision is not None:
+                try:
+                    _VERIFICATION_RUNTIME.repository.mark_published(v2_decision)
+                except Exception:
+                    pass
             record_content_dedup(item, data)
             save_data(data)
             move_to_posted(item)
@@ -1928,17 +1995,17 @@ async def post_item(post_client, item, data):
     if receipt is not None:
         item["x_post_id"] = receipt.tweet_id
         item["x_post_url"] = receipt.url
-        try:
-            _VERIFICATION_RUNTIME.repository.mark_published(
-                v2_decision, platform_post_id=receipt.tweet_id,
-            )
-        except Exception as exc:
-            # The X post is already live. Preserve legacy dedup state and make the
-            # ledger failure visible; never retry this item in the same run.
-            print(f"  [V2-LEDGER] publication ledger failed after X success: {exc}")
+        if v2_decision is not None:
+            try:
+                _VERIFICATION_RUNTIME.repository.mark_published(
+                    v2_decision, platform_post_id=receipt.tweet_id,
+                )
+            except Exception as exc:
+                # X already confirmed acceptance. Never retry this item in the same run.
+                print(f"  [V2-LEDGER] publication ledger failed after X success: {exc}")
         record_posted(item, data)
-        print(f"  ✅ POSTED [V2 {v2_decision.status.value}]: "
-              f"{item['player']} — {v2_decision.event_type.value} | {receipt.url}")
+        label = "FotMob Confirmed" if transfer is not None else f"V2 {v2_decision.status.value}"
+        print(f"  ✅ POSTED [{label}]: {item['player']} — {item['event']} | {receipt.url}")
         return True
 
     return False
@@ -2260,7 +2327,8 @@ def _v2_collection_priority(item: dict, runtime) -> tuple:
 
 
 async def scrape(data, fpl=None, verification_runtime=None):
-    """Build publishable stories exclusively from official FPL API news fields."""
+    """Read official FPL availability and, when enabled, FotMob Confirmed transfers."""
+    _LIVE_FOTMOB_MOVES.clear()
     runtime = verification_runtime
     if runtime is None:
         print("  [V2] verification runtime unavailable — fail closed, no candidates")
@@ -2276,8 +2344,8 @@ async def scrape(data, fpl=None, verification_runtime=None):
     if fpl is None:
         fpl = fetch_fpl_data()
 
-    # No RSS, Google News, club sites, third-party sports feeds, social posts,
-    # X searches or external article enrichment are used in this pipeline.
+    # No media, social searches, club sites or corroboration sources are polled.
+    # The only separate adapter reads FotMob Confirmed transfers.
     fpl_items = fetch_fpl_injury_news(fpl)
     now = datetime.now(timezone.utc).isoformat()
     items = []
@@ -2417,6 +2485,27 @@ async def scrape(data, fpl=None, verification_runtime=None):
         "ready_authority_sources": dict(ready_sources),
         "source_policy": "official_fpl_api_only",
     }
+    if _env_flag("FOTMOB_CONFIRMED_TRANSFERS"):
+        health["source_policy"] = health["pipeline"]["source_policy"] = "fpl_api_and_fotmob_confirmed"
+        health["feeds_total"] += 1
+        try:
+            moves = fotmob_confirmed.fetch_confirmed()
+        except (OSError, ValueError, TypeError, KeyError, AttributeError, RequestException) as exc:
+            # Availability still posts independently when FotMob is unavailable.
+            health["feeds_failed"] += 1
+            health["failures"].append({"feed_id": fotmob_confirmed.SOURCE_ID, "error": type(exc).__name__})
+            print(f"  [FOTMOB] No transfer drafts this run: {type(exc).__name__}.")
+        else:
+            health["feeds_succeeded"] += 1
+            for move in moves:
+                if move.key not in data.get("posted_ids", []):
+                    _LIVE_FOTMOB_MOVES[move.key] = move
+                    ready.append(_fotmob_item(move))
+            health["pipeline"]["items_by_source"][fotmob_confirmed.SOURCE_ID] = len(moves)
+            print(f"  [FOTMOB] {len(_LIVE_FOTMOB_MOVES)} fresh confirmed move(s).")
+        health["fail_ratio"] = health["feeds_failed"] / health["feeds_total"]
+        health["pipeline"]["ready_count"] = len(ready)
+
     print(
         f"  [FPL-PIPELINE] read={len(items)} verified={sum(decisions.values())} "
         f"ready={len(ready)} outcomes={dict(outcomes)} decisions={dict(decisions)}"
@@ -2426,6 +2515,26 @@ async def scrape(data, fpl=None, verification_runtime=None):
 
 
 async def build_draft(item, data, fpl):
+    if item.get("_fotmob_confirmed"):
+        move = _fotmob_move(item)
+        if move is None or _VERIFICATION_RUNTIME is None:
+            return None
+        item.update(_fotmob_item(move))
+        image_path = PENDING_DIR / f"{_slug(item)}.png"
+        try:
+            _render_fotmob_move(move, image_path, fpl)
+            if not image_path.is_file() or image_is_blank(str(image_path)):
+                return None
+            item["draft_caption"] = move.caption()
+            item["draft_image"] = str(image_path)
+            item["_fotmob_image_sha256"] = hashlib.sha256(image_path.read_bytes()).hexdigest()
+            if SAVE_DRAFTS_TO_DISK:
+                save_draft(item, item["draft_caption"], str(image_path))
+            return item
+        except (OSError, ValueError, RuntimeError) as exc:
+            print(f"  [FOTMOB] Card preparation failed: {type(exc).__name__}")
+            return None
+
     if item.get("_v2_verified"):
         if _VERIFICATION_RUNTIME is None:
             print("  [V2] draft blocked: verification runtime missing")
@@ -2592,6 +2701,8 @@ def _positive_cap(value):
 
 
 def _live_event_allowed(item: dict) -> bool:
+    if item.get("_fotmob_confirmed"):
+        return _fotmob_move(item) is not None
     return str(item.get("event") or "").lower() in LIVE_POST_EVENT_NAMES
 
 
@@ -2926,7 +3037,7 @@ async def main(post: bool = True):
                 status["no_post_reason"] = status["no_post_reason"] or "feed_read_failures"
                 print(f"[BOT] No postable stories — {rh.get('feeds_failed')}/{rh.get('feeds_total')} "
                       f"feeds failed to read. Likely a network/cookie issue, not a quiet news day. "
-                      f"Check Nitter availability and RSS feeds, then re-run.")
+                      f"Check whether the official FPL API or FotMob Confirmed page is reachable.")
             elif xh["attempted"] and xh["fail_ratio"] >= 0.5:
                 # Cross-verification is down: stories will stall at PENDING for
                 # want of corroboration no matter how much news breaks.
@@ -2977,10 +3088,11 @@ async def main(post: bool = True):
 
         print(f"\n[BOT] {len(drafts)} item(s) prepared — evaluating for live post…")
 
-        # Only first-party FPL API injury and suspension updates are eligible.
-        # No transfer, press-conference, manager or third-party story can enter
-        # the live publishing queue.
+        # The sole transfer authority is the structured FotMob Confirmed list.
+        # The existing FPL availability path keeps its official API validation.
         def _conf_ok(d):
+            if d.get("_fotmob_confirmed"):
+                return _fotmob_move(d) is not None
             return (
                 d.get("_v2_verified") is True
                 and d.get("confidence_decision") == _conf.AUTO_POST
@@ -2995,19 +3107,19 @@ async def main(post: bool = True):
             print(f"[BOT] {len(held)} story(ies) need more corroboration (confidence "
                   f"75-89) — held, will re-verify automatically on the next run.")
         if non_target:
-            print(f"[BOT] {len(non_target)} story(ies) outside the FPL API injury/suspension scope were skipped.")
+            print(f"[BOT] {len(non_target)} story(ies) outside the allowed FPL/FotMob scope were skipped.")
 
         if not postable:
             status["no_post_reason"] = status["no_post_reason"] or "no_confirmed_target_stories_after_post_filters"
-            print("[BOT] No new verified FPL injury or suspension updates cleared all gates this run.")
+            print("[BOT] No new official FPL availability or FotMob-confirmed transfers to post.")
             return
 
-        # ROUND-ROBIN CATEGORY SELECTION: a straight priority sort always puts
-        # every injury ahead of every transfer (injuries are structurally tier-0
-        # Only FPL API-supported player availability updates are eligible.
+        # Give injuries, suspensions and confirmed transfers fair turns.
         _CATEGORY = {
             "injury": "injury",
             "suspension": "suspension",
+            "transfer": "transfer",
+            "loan": "transfer",
         }
         _buckets = {}
         for s in postable:
@@ -3018,7 +3130,7 @@ async def main(post: bool = True):
                 0 if s.get("collapsed") else 1,
                 -int(s.get("stage", 1)),
             ))
-        _order = ["injury", "suspension", "other"]
+        _order = ["injury", "suspension", "transfer", "other"]
         _round_robin = []
         _idx = 0
         while any(_buckets.get(c) for c in _order):

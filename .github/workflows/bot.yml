@@ -2,7 +2,7 @@ name: 01 - Official FPL Availability Bot
 
 # Near real-time official FPL player availability monitor.
 # GitHub scheduling is best-effort; Python owns freshness, deduplication and
-# posting limits. Only verified FPL API injury/suspension news can be posted.
+# posting limits. Only official FPL availability and FotMob Confirmed transfers.
 on:
   schedule:
     - cron: "*/20 * * * *"
@@ -143,6 +143,7 @@ jobs:
           DRY_RUN: ${{ vars.DRY_RUN || 'false' }}
           VERIFICATION_V2_ALLOW_DB_REBUILD: ${{ vars.VERIFICATION_V2_ALLOW_DB_REBUILD }}
           LIVE_EVENT_SCOPE: injury,suspension
+          FOTMOB_CONFIRMED_TRANSFERS: 'true'
           SAVE_DRAFTS_TO_DISK: false
           MAX_POSTS_PER_RUN: 2
           MAX_POSTS_PER_HOUR: 4
@@ -253,6 +254,7 @@ jobs:
           VERIFICATION_V2_LIVE: 'I_ACCEPT_STRICT_V2'
           VERIFICATION_V2_ALLOW_DB_REBUILD: ''
           LIVE_EVENT_SCOPE: injury,suspension
+          FOTMOB_CONFIRMED_TRANSFERS: 'true'
           SAVE_DRAFTS_TO_DISK: 'true'
           X_AUTH_TOKEN: ''
           X_CT0_TOKEN: ''
