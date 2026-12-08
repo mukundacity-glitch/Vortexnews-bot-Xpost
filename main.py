@@ -28,6 +28,8 @@ from src import direction as _direction
 from src.verifier import reset_x_search_health, x_search_health
 from src.rejection_log import log_rejection
 from src.x_delivery import UnconfirmedPostError, create_tweet_confirmed
+from src.buffer_x import BufferX, BufferError, BufferRejected, NOT_BEFORE as BUFFER_X_CUTOFF
+from src.buffer_x import receipt as buffer_x_receipt
 from src.availability_receipts import published_updates, update_id
 from src import fotmob_confirmed
 from src.verification.models import EventStatus, EventType
@@ -1751,6 +1753,50 @@ def record_posted(item, data):
     save_data(data)
     move_to_posted(item)
 
+def _save_confirmed_buffer_post(item, data, delivery):
+    item["x_post_id"] = delivery.tweet_id
+    item["x_post_url"] = delivery.url
+    decision = item.get("_v2_decision")
+    if decision and _VERIFICATION_RUNTIME is not None and not item.get("_fotmob_confirmed"):
+        try:
+            _VERIFICATION_RUNTIME.repository.mark_published(
+                V2VerificationDecision.from_dict(decision), platform_post_id=delivery.tweet_id,
+            )
+        except Exception:
+            print("[BUFFER-X] V2 receipt update failed; preserving the confirmed X ID in the posting ledger.")
+    if data.get("buffer_x_pending", {}).get("canary"):
+        data["buffer_x_canary_post_id"] = delivery.tweet_id
+    data.pop("buffer_x_pending", None)
+    record_posted(item, data)
+    print(f"[BUFFER-X] Confirmed on X: {delivery.url}")
+
+
+async def _submit_buffer_x(client, caption, image, item, data):
+    asset = await client.upload_media(image, media_type="image/png")
+    pending = {"item": dict(item), "canary": os.getenv("BUFFER_X_MODE") == "canary"}
+    data["buffer_x_pending"] = pending
+    save_data(data)
+    try:
+        post = await client.submit(caption, asset)
+    except BufferRejected:
+        data.pop("buffer_x_pending", None)
+        save_data(data)
+        raise
+    pending["id"] = post["id"]
+    save_data(data)
+    delivery = buffer_x_receipt(post)
+    for delay in (3, 7, 15):
+        if delivery is not None:
+            break
+        await asyncio.sleep(delay)
+        delivery = buffer_x_receipt(await client.fetch(pending["id"]))
+    if delivery is None:
+        print("[BUFFER-X] Accepted by Buffer; no X permalink yet. Waiting without resubmitting.")
+        raise XBackoffError("buffer_receipt_pending", "Buffer accepted the post but X has not confirmed it")
+    _save_confirmed_buffer_post(item, data, delivery)
+    return True
+
+
 # ── X SAFETY: ERROR CLASSIFICATION & BACK-OFF ────────────────────────────
 # X returns numeric error codes when it doesn't like our activity. Retrying on
 # the wrong one is what gets an account locked. We classify the error and react:
@@ -1947,6 +1993,12 @@ async def post_item(post_client, item, data):
         print(f"  [DRY RUN] would post: {item.get('player')!r} — {item.get('event')} "
               f"| card {image_path} | {len(caption)} chars. No X call made.")
         return False
+
+    if isinstance(post_client, BufferX):
+        try:
+            return await _submit_buffer_x(post_client, caption, image_path, item, data)
+        except BufferError as exc:
+            raise XBackoffError("buffer_delivery_error", exc) from exc
 
     receipt = None
     try:
@@ -3074,12 +3126,43 @@ async def main(post: bool = True):
                   + ". Set ENABLE_AUTOPOST=true to enable live posting.")
             return
 
+        buffer_enabled = os.getenv("X_PUBLISHER") == "buffer"
+        pending = data.get("buffer_x_pending") if buffer_enabled else None
+        if pending:
+            try:
+                if not pending.get("id") or not isinstance(pending.get("item"), dict):
+                    raise BufferError("The preceding submission has no Buffer ID; reconcile it before another send")
+                client = BufferX(os.getenv("BUFFER_X_API_KEY"))
+                await client.verify_account()
+                delivery = buffer_x_receipt(await client.fetch(pending["id"]))
+                if delivery is None:
+                    status["no_post_reason"] = "x_buffer_receipt_pending"
+                    print("[BUFFER-X] Still waiting for the existing post; nothing new submitted.")
+                    return
+                _save_confirmed_buffer_post(pending["item"], data, delivery)
+                posted = 1
+                status["published_posts"].append(delivery.url)
+                return
+            except BufferError as exc:
+                print(f"[BUFFER-X] {exc}")
+                status["x_backoff"] = "buffer_reconciliation_required"
+                status["no_post_reason"] = "x_buffer_reconciliation_required"
+                return
+        if buffer_enabled and os.getenv("BUFFER_X_MODE") == "canary" and data.get("buffer_x_canary_post_id"):
+            status["no_post_reason"] = "buffer_canary_already_confirmed"
+            print("[BUFFER-X] The one-post verification is already recorded; no additional post.")
+            return
+        if buffer_enabled and not (os.getenv("BUFFER_X_API_KEY") or "").strip():
+            status["no_post_reason"] = "missing_posting_credentials"
+            print("[BUFFER-X] Missing GitHub Actions secret BUFFER_X_API_KEY.")
+            return
+
         if not drafts:
             status["no_post_reason"] = status["no_post_reason"] or "no_items_passed_draft_build"
             print("[BOT] No items passed all validation gates this run.")
             return
 
-        if not (X_POST_AUTH_TOKEN and X_POST_CT0_TOKEN):
+        if not buffer_enabled and not (X_POST_AUTH_TOKEN and X_POST_CT0_TOKEN):
             status["no_post_reason"] = status["no_post_reason"] or "missing_posting_credentials"
             print("[BOT] ENABLE_AUTOPOST=true but posting credentials are missing. "
                   "Set X_POST_AUTH_TOKEN/X_POST_CT0_TOKEN or X_AUTH_TOKEN/X_CT0_TOKEN. "
@@ -3101,6 +3184,10 @@ async def main(post: bool = True):
 
         authorized = [d for d in drafts if d.get("mode") in {"confirmed", "reported"}]
         postable = [d for d in authorized if _conf_ok(d) and _live_event_allowed(d)]
+        if buffer_enabled:
+            # Do not replay articles from the failed website-publishing batch.
+            postable = [d for d in postable if (dt := _parse_rss_date(d.get("created_at")))
+                        and BUFFER_X_CUTOFF <= dt <= datetime.now(timezone.utc)]
         held = [d for d in authorized if not _conf_ok(d)]
         non_target = [d for d in authorized if _conf_ok(d) and not _live_event_allowed(d)]
         if held:
@@ -3149,8 +3236,12 @@ async def main(post: bool = True):
             return
 
         try:
-            post_client = Client("en-US")
-            post_client.set_cookies({"auth_token": X_POST_AUTH_TOKEN, "ct0": X_POST_CT0_TOKEN})
+            if buffer_enabled:
+                post_client = BufferX(os.getenv("BUFFER_X_API_KEY"))
+                await post_client.verify_account()
+            else:
+                post_client = Client("en-US")
+                post_client.set_cookies({"auth_token": X_POST_AUTH_TOKEN, "ct0": X_POST_CT0_TOKEN})
         except Exception as e:
             status["no_post_reason"] = status["no_post_reason"] or "posting_client_init_failed"
             print(f"[BOT] could not init posting client: {e}")
@@ -3205,11 +3296,18 @@ async def main(post: bool = True):
                     status["auth_expired"] = True
                     status["no_post_reason"] = "x_auth_expired"
                 else:
-                    status["x_backoff"] = be.kind
+                    if be.kind != "buffer_receipt_pending":
+                        status["x_backoff"] = be.kind
                     status["no_post_reason"] = f"x_{be.kind}"
                 print(f"[BOT] X-SAFETY STOP ({be}) — aborting posting run, no retries.")
                 break
             except Exception as e:
+                if buffer_enabled:
+                    status["posting_failures"].append({
+                        "key": item.get("key"), "error_type": type(e).__name__,
+                    })
+                    print(f"[BUFFER-X] Stopped after {type(e).__name__}; no automatic retry.")
+                    break
                 if item.get("id") and item["id"] in data["posted_ids"]:
                     print(f"  [ERROR] {item['key']}: {e} — already recorded, NOT retrying")
                 else:
