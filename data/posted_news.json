@@ -9520,31 +9520,31 @@
     "feeds_failed": 0,
     "fail_ratio": 0.0,
     "failures": [],
-    "at": "2026-12-12T01:32:14.837848+00:00",
+    "at": "2026-12-12T16:02:20.419996+00:00",
     "source_policy": "fpl_api_and_fotmob_confirmed",
     "pipeline": {
-      "items_read": 9,
+      "items_read": 8,
       "items_by_feed": {
-        "official.fpl.bootstrap": 9
+        "official.fpl.bootstrap": 8
       },
       "items_by_source": {
-        "official.fpl": 9,
+        "official.fpl": 8,
         "data.fotmob.confirmed": 0
       },
       "outcomes": {},
-      "groups_verified": 9,
+      "groups_verified": 8,
       "decisions": {
         "REJECT:UNKNOWN": 4,
-        "PUBLISH:INJURY": 4,
+        "PUBLISH:INJURY": 3,
         "PENDING:INJURY": 1
       },
       "failed_gates": {
         "event_classification": 4,
         "entity_validation": 4
       },
-      "ready_count": 4,
+      "ready_count": 3,
       "ready_authority_sources": {
-        "official.fpl": 4
+        "official.fpl": 3
       },
       "source_policy": "fpl_api_and_fotmob_confirmed"
     }
@@ -22516,7 +22516,7 @@
         "source_reliability:minimum authoritative reliability=0.000",
         "overall_confidence:noncompensatory weighted confidence=0.000"
       ],
-      "last_seen": "2026-12-12T01:32:15.296405+00:00"
+      "last_seen": "2026-12-12T16:02:20.761263+00:00"
     },
     "aa43a17c175ea8b8848193c1fdb7d75b": {
       "decision": "PENDING",
@@ -24192,24 +24192,6 @@
         "mandatory_facts:missing=[]; unsupported=[]"
       ],
       "last_seen": "2026-11-29T12:46:12.262845+00:00"
-    },
-    "348fc304ebf9304f02106e02a7e455de": {
-      "decision": "REJECT",
-      "event": "UNKNOWN",
-      "status": "UNKNOWN",
-      "reasons": [
-        "event_classification:conflicting or missing event classifications",
-        "entity_validation:mandatory person/club identity or relationship is unresolved",
-        "sport_validation:football was not positively established",
-        "league_validation:no active Premier League relationship",
-        "source_provenance:no verified authoritative source yet",
-        "source_url:authoritative source URL missing",
-        "event_status:status=UNKNOWN; publishable=False",
-        "official_confirmation:media/journalist evidence remains pending",
-        "mandatory_facts:missing=[]; unsupported=[]",
-        "temporal_consistency:awaiting authoritative timestamp"
-      ],
-      "last_seen": "2026-11-29T12:46:12.157896+00:00"
     },
     "f1cce2d2247482a34f86e8b5cca0f889": {
       "decision": "REJECT",
@@ -29331,7 +29313,7 @@
         "source_reliability:minimum authoritative reliability=0.000",
         "overall_confidence:noncompensatory weighted confidence=0.000"
       ],
-      "last_seen": "2026-12-12T01:32:14.969590+00:00"
+      "last_seen": "2026-12-12T16:02:20.591001+00:00"
     },
     "2526f64b750af81dc5d5e40359db3526": {
       "decision": "REJECT",
@@ -29349,7 +29331,7 @@
         "source_reliability:minimum authoritative reliability=0.000",
         "overall_confidence:noncompensatory weighted confidence=0.000"
       ],
-      "last_seen": "2026-12-12T01:32:14.904737+00:00"
+      "last_seen": "2026-12-12T16:02:20.534923+00:00"
     },
     "60ea5833f2ff3b95a31f9986e9560114": {
       "decision": "PENDING",
@@ -29358,7 +29340,25 @@
       "reasons": [
         "mandatory_facts:missing=['injury_status']; unsupported=[]"
       ],
-      "last_seen": "2026-12-12T01:32:15.232002+00:00"
+      "last_seen": "2026-12-12T16:02:20.705425+00:00"
+    },
+    "455c0645c0216198cb6266b3956c5859": {
+      "decision": "REJECT",
+      "event": "UNKNOWN",
+      "status": "UNKNOWN",
+      "reasons": [
+        "event_classification:conflicting or missing event classifications",
+        "entity_validation:mandatory person/club identity or relationship is unresolved",
+        "source_provenance:no verified authoritative source yet",
+        "source_url:authoritative source URL missing",
+        "event_status:status=UNKNOWN; publishable=False",
+        "official_confirmation:media/journalist evidence remains pending",
+        "mandatory_facts:missing=[]; unsupported=[]",
+        "temporal_consistency:awaiting authoritative timestamp",
+        "source_reliability:minimum authoritative reliability=0.000",
+        "overall_confidence:noncompensatory weighted confidence=0.000"
+      ],
+      "last_seen": "2026-12-12T16:02:20.479794+00:00"
     }
   },
   "posted_v2_fingerprints": [
