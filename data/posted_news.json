@@ -9520,31 +9520,31 @@
     "feeds_failed": 0,
     "fail_ratio": 0.0,
     "failures": [],
-    "at": "2026-12-13T06:26:50.602132+00:00",
+    "at": "2026-12-13T22:10:18.393052+00:00",
     "source_policy": "fpl_api_and_fotmob_confirmed",
     "pipeline": {
-      "items_read": 12,
+      "items_read": 17,
       "items_by_feed": {
-        "official.fpl.bootstrap": 12
+        "official.fpl.bootstrap": 17
       },
       "items_by_source": {
-        "official.fpl": 12,
+        "official.fpl": 17,
         "data.fotmob.confirmed": 0
       },
       "outcomes": {},
-      "groups_verified": 12,
+      "groups_verified": 17,
       "decisions": {
-        "REJECT:UNKNOWN": 7,
-        "PUBLISH:INJURY": 4,
-        "PENDING:INJURY": 1
+        "PUBLISH:INJURY": 10,
+        "REJECT:UNKNOWN": 6,
+        "REJECT:SUSPENSION": 1
       },
       "failed_gates": {
-        "event_classification": 7,
+        "event_classification": 6,
         "entity_validation": 7
       },
-      "ready_count": 4,
+      "ready_count": 10,
       "ready_authority_sources": {
-        "official.fpl": 4
+        "official.fpl": 10
       },
       "source_policy": "fpl_api_and_fotmob_confirmed"
     }
@@ -22516,7 +22516,7 @@
         "source_reliability:minimum authoritative reliability=0.000",
         "overall_confidence:noncompensatory weighted confidence=0.000"
       ],
-      "last_seen": "2026-12-13T06:26:51.503521+00:00"
+      "last_seen": "2026-12-13T22:10:19.881765+00:00"
     },
     "aa43a17c175ea8b8848193c1fdb7d75b": {
       "decision": "PENDING",
@@ -23680,24 +23680,6 @@
       ],
       "last_seen": "2026-11-30T20:42:41.002341+00:00"
     },
-    "d2df384c67635a43a3bb30533452bc5e": {
-      "decision": "REJECT",
-      "event": "UNKNOWN",
-      "status": "UNKNOWN",
-      "reasons": [
-        "event_classification:conflicting or missing event classifications",
-        "entity_validation:mandatory person/club identity or relationship is unresolved",
-        "sport_validation:football was not positively established",
-        "league_validation:no active Premier League relationship",
-        "source_provenance:no verified authoritative source yet",
-        "source_url:authoritative source URL missing",
-        "event_status:status=UNKNOWN; publishable=False",
-        "official_confirmation:media/journalist evidence remains pending",
-        "mandatory_facts:missing=[]; unsupported=[]",
-        "temporal_consistency:awaiting authoritative timestamp"
-      ],
-      "last_seen": "2026-11-29T12:46:12.476687+00:00"
-    },
     "b4a0c7345b4b3da48f979c9a18abc71d": {
       "decision": "REJECT",
       "event": "UNKNOWN",
@@ -24119,7 +24101,7 @@
         "source_reliability:minimum authoritative reliability=0.000",
         "overall_confidence:noncompensatory weighted confidence=0.000"
       ],
-      "last_seen": "2026-12-13T06:26:50.869475+00:00"
+      "last_seen": "2026-12-13T22:10:18.884746+00:00"
     },
     "7fee4a0ad5527c9d5e503ddb75926481": {
       "decision": "REJECT",
@@ -29295,7 +29277,7 @@
         "source_reliability:minimum authoritative reliability=0.000",
         "overall_confidence:noncompensatory weighted confidence=0.000"
       ],
-      "last_seen": "2026-12-13T06:26:50.780896+00:00"
+      "last_seen": "2026-12-13T22:10:18.790661+00:00"
     },
     "60ea5833f2ff3b95a31f9986e9560114": {
       "decision": "PENDING",
@@ -29322,7 +29304,7 @@
         "source_reliability:minimum authoritative reliability=0.000",
         "overall_confidence:noncompensatory weighted confidence=0.000"
       ],
-      "last_seen": "2026-12-13T06:26:50.693343+00:00"
+      "last_seen": "2026-12-13T22:10:18.696190+00:00"
     },
     "29d57396f6e1fe9cf3e1e2ccee70b42b": {
       "decision": "REJECT",
@@ -29340,7 +29322,7 @@
         "source_reliability:minimum authoritative reliability=0.000",
         "overall_confidence:noncompensatory weighted confidence=0.000"
       ],
-      "last_seen": "2026-12-13T06:26:51.326980+00:00"
+      "last_seen": "2026-12-13T22:10:19.590721+00:00"
     },
     "fe006e70da498a0f1f64aae50d5ea167": {
       "decision": "REJECT",
@@ -29358,7 +29340,17 @@
         "source_reliability:minimum authoritative reliability=0.000",
         "overall_confidence:noncompensatory weighted confidence=0.000"
       ],
-      "last_seen": "2026-12-13T06:26:51.415581+00:00"
+      "last_seen": "2026-12-13T22:10:19.686784+00:00"
+    },
+    "3a6d549466507390b79f3b96a91eb9e4": {
+      "decision": "REJECT",
+      "event": "SUSPENSION",
+      "status": "OFFICIAL",
+      "reasons": [
+        "entity_validation:mandatory person/club identity or relationship is unresolved",
+        "overall_confidence:noncompensatory weighted confidence=0.000"
+      ],
+      "last_seen": "2026-12-13T22:10:19.785746+00:00"
     }
   },
   "posted_v2_fingerprints": [
