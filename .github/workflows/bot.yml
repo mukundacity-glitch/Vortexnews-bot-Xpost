@@ -260,7 +260,7 @@ jobs:
         if: steps.run.outcome == 'success' && vars.VERIFICATION_RECOVERY_COMPLETE == 'true' && github.ref == 'refs/heads/main'
         run: python tools/v2_report.py || true
 
-      - name: Persist legacy receipt state
+      - name: Persist state (dedup, daily count, deferred queue)
         if: always() && steps.run.outcome != 'skipped' && steps.run.outcome != '' && vars.VERIFICATION_RECOVERY_COMPLETE == 'true' && github.ref == 'refs/heads/main'
         run: |
           git config user.name "fpl-vortex-bot"
