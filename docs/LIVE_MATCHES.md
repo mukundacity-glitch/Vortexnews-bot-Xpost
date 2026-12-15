@@ -26,16 +26,20 @@ grow with collected final matches; on cold start, FPL metrics are available.
 The summary includes every finished fixture, result and available stat pair,
 goal/assist leaders, total goals and clean sheets, plus current official point leaders, clearly labeled provisional until data checked. One per season/GW, after queued fixture batches. Provisional
 full-time scores may receive corrections.
-The bot's shared schedule polls every ten minutes, best effort. A durable queue
-holds individually deduplicated match events; one fixture batch per submission
-can combine goals, assists, full time and a fact to respect the existing
-16/day and 4/hour account caps. Immediate news normally has priority; an overdue match batch gets the next fair turn if news was the last confirmed publisher. Routine FDR/XG/Telegram X
-mirror stays blocked on matchdays and when fresh live batches are queued.
-Shared account-wide reservation/receipt lock, 5-minute live-news spacing and
-30-minute routine spacing; 07:00 inclusive–20:00 exclusive America/New_York.
-Collect outside the window but never submit outside it. Fresh items may carry
-over, labeled by original observation. Expired items remain recorded, not sent.
-Ambiguous submissions require reconciliation instead of blind resubmission.
-A hard 24h freshness limit and daily cap can make all individual updates
-impossible on very busy matchdays; batching improves coverage without bypassing
-existing limits. GitHub and X cannot guarantee exact live delivery times.
+Editorial policy: standalone live coverage is exclusive to Manchester United
+Premier League fixtures (home or away, dynamically resolved from FPL teams).
+All other fixtures remain in league-wide observations, historical comparisons,
+and the complete GW recap; they never create standalone live posts.
+Up to two goal/assist/correction batches before full time, plus one final
+match board, at most three original posts per fixture. Fact-only live updates
+do not consume a separate slot. The final board includes all current official
+goals and FPL assists, including those already covered or held by the cap,
+plus verified match stats and standout facts. The cap does not override
+account-wide restrictions. Very late official corrections can be held or
+expire; delivery of every individual alert is not guaranteed.
+The shared schedule polls every ten minutes, best effort. All submissions
+respect the shared 45-minute gap, six per Eastern day/rolling 24h, 35 per
+rolling seven days, and 07:00 inclusive–20:00 exclusive America/New_York.
+The same receipt ledger prevents duplicate and ambiguous submissions.
+Routine matchday restrictions and the independent full-GW summary remain.
+Freshness is limited to 24h; capped/expired items are not replayed as new.
