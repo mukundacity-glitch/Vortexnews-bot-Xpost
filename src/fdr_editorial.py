@@ -61,7 +61,7 @@ def facts(board, payload, market, weeks, now):
         defence = max(ranked, key=lambda r: (r[1], r[2]))
         fixture_note = f" ({attack[3]} games)" if attack[3] != 1 else ""
         return gw, (f"{attack[2]} lead covered teams with {attack[0]:.2f} projected goals{fixture_note}. "
-                    f"{defence[2]} lead on CS odds ({defence[1]:.0%} per match). "
+                    f"{defence[2]} lead clean-sheet odds ({defence[1]:.0%} per match). "
                     f"Market: {len(accepted)}/{len(market['matches'])} fixtures.")
     if board == "04":
         expected = [w for w in sorted(payload["gameweeks"]) if gw <= w < gw + 6]
@@ -194,12 +194,30 @@ def render(board, payload, market, weeks, now):
     day = now.astimezone(ET).date().toordinal()
     # Full, independently meaningful clauses only; never pad with spaces or cut facts.
     options = []
-    for hook, advice, follow, context, close in product(HOOKS[board], ADVICE[board], FOLLOW, CONTEXT[board], CLOSE):
+    # Keep the numerical claim immutable. Vary complete natural clauses,
+    # including shorter standalone alternatives and optional source context.
+    hooks = HOOKS[board] + ("", f"GW{gw} watch:", f"My GW{gw} read:")
+    followups = ("",) + FOLLOW + (
+        "Rank gains need minutes.", "Secure starts matter.", "Minutes matter.",
+        "Check your bench cover.", "Compare the latest team news.",
+        "I'd hold a transfer if the upside is marginal.",
+        "I'd rather roll a transfer than force a marginal move.",
+        "Good team numbers don't guarantee individual returns.",
+        "I'd balance the ceiling against the risk of an early substitution.",
+    )
+    contexts = CONTEXT[board] + ("Compare the alternatives first.",
+        "This is a shortlist, not a guarantee of points.",
+        "I'd use the board to compare upside and risk.",
+        "A secure starter with upside is worth more than an uncertain punt.",
+        "I'd take the fixture context into account before making any changes.")
+    for hook, advice, follow, context, close in product(hooks, ADVICE[board], followups, contexts, CLOSE):
         if board != "05" and ("armband" in close or "captaincy" in follow):
             continue
         body = " ".join(part for part in (hook, fact, advice, follow, context, close.strip(), tags) if part)
         if body.isascii() and 276 <= len(body) <= 279:
             options.append(body)
+            if len(options) >= 128:
+                break
     if not options:
         raise ValueError("No evidence-led caption fits 276-279 characters")
     return options[day % len(options)]

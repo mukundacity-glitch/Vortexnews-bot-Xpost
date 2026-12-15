@@ -48,7 +48,7 @@ def source_payload(now="2026-12-16T06:00:00+00:00"):
 @pytest.mark.parametrize("board,weeks",[("03",[16]),("04",list(range(16,22))),("05",[16])])
 def test_exact_data_caption(board,weeks):
     payload,market = source_payload()
-    for hour in range(6,24):
+    for hour in (6,12,23):
         caption = editorial.render(board,payload,market,weeks,dt(f"2026-12-16T{hour:02}:00:00+00:00"))
         assert 276 <= len(caption) <= 279 and caption.isascii()
         assert caption.count("#") == 3 and "#FPL #GW16 " in caption

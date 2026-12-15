@@ -28,7 +28,7 @@ API = "https://api.github.com/repos/" + SOURCE
 BOARDS = {"03": "03-all-competitions", "04": "04-pl-six-gw", "05": "05-market-intelligence"}
 LEDGER = Path("data/fdr_x_receipts.json")
 MAX_ZIP = 180_000_000
-START_DATE = datetime(2026, 12, 16).date()
+START_DATE = datetime(2026, 12, 16).date()  # earliest approved schedule, no pre-activation backfill
 MIN_GAP = timedelta(minutes=30)
 
 
