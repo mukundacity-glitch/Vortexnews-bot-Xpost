@@ -14,7 +14,7 @@ from statistics import median
 from PIL import Image, ImageDraw, ImageFont
 from src import live_match_feed as feed
 from src.buffer_x import BufferX, BufferError, BufferRejected, BufferDeferred, receipt
-from src.routine_policy import stamp,window,account_receipts,cap_reached,read_ledger,LEDGERS
+from src.routine_policy import ET,stamp,window,account_receipts,cap_reached,read_ledger,LEDGERS
 
 LEDGER="data/live_match_receipts.json"
 AGE=timedelta(hours=24)
@@ -32,6 +32,7 @@ CLUB_ALIASES=(
     frozenset(("liverpool",)),
     frozenset(("brighton","brighton and hove albion","brighton hove albion")),
     frozenset(("hull","hull city")),
+    frozenset(("chelsea","chelsea fc")),
 )
 
 
@@ -401,13 +402,71 @@ def pick(state,now):
     return sorted(groups[group],key=lambda k:({"event":0,"correction":1,"ft":2,"fact":3,"summary":4}[state[k]["kind"]],k))
 
 
+LIVE_DAILY_LIMIT=2
+LIVE_WEEKLY_LIMIT=4
+UNITED_BUFFER=timedelta(minutes=20)
+
+
+def receipt_budget(state,now):
+    """Count original fixture batches, not cards/events; GW summaries are separate."""
+    all_times=[]; other_times=[]
+    for row in state.values():
+        if row.get("kind")!="receipt" or row.get("status") not in {"sent","reserved","awaiting"}:
+            continue
+        items=[state.get(k,{}) for k in row.get("items",[])]
+        if not items or all(r.get("kind")=="summary" for r in items):
+            continue
+        at=stamp(row.get("sent_at") or row["at"])
+        if at>now:
+            continue
+        all_times.append(at)
+        if not any(r.get("editorial_priority")==0 or club_priority(state.get("_"+r.get("group",""),{}).get("clubs",[]))==0 for r in items):
+            other_times.append(at)
+    def room(times,daily,weekly):
+        return (sum(now-t<timedelta(hours=24) for t in times)<daily
+                and sum(t.astimezone(ET).date()==now.astimezone(ET).date() for t in times)<daily
+                and sum(now-t<timedelta(days=7) for t in times)<weekly)
+    # Retain one potential daily/weekly slot for Manchester United.
+    return room(all_times,LIVE_DAILY_LIMIT,LIVE_WEEKLY_LIMIT),room(other_times,LIVE_DAILY_LIMIT-1,LIVE_WEEKLY_LIMIT-1)
+
+
+def editorial_view(state,now):
+    """Only ready, budgeted fixture batches compete with the whole-GW recap."""
+    view={k:dict(v) for k,v in state.items()}
+    total_room,other_room=receipt_budget(state,now)
+    united_ready=False
+    for row in state.values():
+        if row.get("editorial_priority")!=0 or row.get("status") not in ACTIVE or not fresh(row,now):
+            continue
+        if row.get("retry_at") and stamp(row["retry_at"])>now:
+            continue
+        meta=state.get("_"+row["group"],{})
+        if meta.get("final") or now-stamp(row["at"])>=UNITED_BUFFER:
+            united_ready=True
+            break
+    for row in view.values():
+        if row.get("status") not in ACTIVE or row.get("kind") not in {"event","correction","ft","fact"}:
+            continue
+        priority=row.get("editorial_priority")
+        # Historical generic observer remains useful for league-wide diagnostics.
+        # The production collect and CLI always set editorial priority.
+        if priority is None:
+            continue
+        meta=state.get("_"+row["group"],{})
+        united=priority==0
+        ready=meta.get("final") or (united and united_ready) or (not united and united_ready)
+        if not total_room or not ready or (not united and not other_room and not united_ready):
+            row["status"]="editorial_hold"
+    return view
+
+
 def pick_batch(state,now,max_groups=4):
-    """Batch distinct eligible fixtures, never put a GW summary before its fixtures."""
-    keys=pick(state,now)
+    """Combine ready fixtures in one paced post; keep a separate full GW recap."""
+    view=editorial_view(state,now)
+    keys=pick(view,now)
     if not keys or state[keys[0]]["kind"]=="summary":
         return [keys] if keys else []
     gw=state[keys[0]]["gw"]
-    view={k:dict(v) for k,v in state.items()}
     batches=[]
     while keys and len(batches)<max_groups and state[keys[0]]["gw"]==gw and state[keys[0]]["kind"]!="summary":
         batches.append(keys)
@@ -530,6 +589,17 @@ async def finish(client,state,batch,save,result=None):
     for k in row["items"]:
         state[k]["status"]="delivered"
         state[k]["batch"]=batch
+    # A completed recap supersedes remaining fixture-only alerts for this GW.
+    # Preserve records; do not falsely mark individual alerts as published.
+    for k in row["items"]:
+        item=state[k]
+        if item.get("kind")=="summary":
+            prefix=item["group"].split(":gw:")[0]+":fixture:"
+            for queued in state.values():
+                if (queued.get("status") in ACTIVE and queued.get("gw")==item["gw"]
+                        and queued.get("group","").startswith(prefix)
+                        and queued.get("kind") in {"event","correction","ft","fact"}):
+                    queued["status"]="superseded_by_gw_summary"
     save(state)
     print("Confirmed live match post:",link.url)
     return True
