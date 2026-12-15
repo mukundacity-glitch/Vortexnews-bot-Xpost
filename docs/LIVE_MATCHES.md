@@ -24,13 +24,12 @@ rather than rare. One initial fact per fixture and an optional genuinely
 stronger final milestone; unchanged states never repeat. Rich-stat baselines
 grow with collected final matches; on cold start, FPL metrics are available.
 The summary includes every finished fixture, result and available stat pair,
-goal/assist leaders, total goals and clean sheets, plus official points when
-data checked. One per season/GW, after queued fixture batches. Provisional
+goal/assist leaders, total goals and clean sheets, plus current official point leaders, clearly labeled provisional until data checked. One per season/GW, after queued fixture batches. Provisional
 full-time scores may receive corrections.
 The bot's shared schedule polls every ten minutes, best effort. A durable queue
 holds individually deduplicated match events; one fixture batch per submission
 can combine goals, assists, full time and a fact to respect the existing
-16/day and 4/hour account caps. News has priority; routine FDR/XG/Telegram X
+16/day and 4/hour account caps. Immediate news normally has priority; an overdue match batch gets the next fair turn if news was the last confirmed publisher. Routine FDR/XG/Telegram X
 mirror stays blocked on matchdays and when fresh live batches are queued.
 Shared account-wide reservation/receipt lock, 5-minute live-news spacing and
 30-minute routine spacing; 07:00 inclusive–20:00 exclusive America/New_York.

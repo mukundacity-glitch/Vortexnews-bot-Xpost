@@ -96,7 +96,18 @@ def name_match(team, provider):
         return True
     words=re.findall(r"[A-Za-z]+",str(provider or ""))
     abbr="".join(w[0] for w in words).casefold()
-    return len(abbr)>=3 and abbr in names
+    if len(abbr)>=3 and abbr in names:
+        return True
+    short=norm(team.get("short_name"))
+    if len(short)>=3 and any(norm(w).startswith(short) for w in words):
+        return True
+    # Dynamic token abbreviations such as a shortened city name; require both
+    # ordered teams and a unique kickoff candidate in bind_match.
+    left=[norm(w) for w in re.findall(r"[A-Za-z]+",str(team.get("name") or "")) if norm(w) not in {"fc","afc"}]
+    right=[norm(w) for w in words if norm(w) not in {"fc","afc"}]
+    def compatible(x,y):
+        return x==y or min(len(x),len(y))>=3 and (x.startswith(y) or y.startswith(x))
+    return bool(left) and len(left)==len(right) and all(compatible(x,y) for x,y in zip(left,right))
 
 
 def bind_match(f,teams,rows):

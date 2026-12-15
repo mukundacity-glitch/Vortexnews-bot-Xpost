@@ -99,6 +99,9 @@ def event_line(kind,player,ordinal,rich):
     if len(matches)>=ordinal:
         row=matches[ordinal-1]
         result+=f" · {row['minute']}'"
+        event_score=row.get("score")
+        if isinstance(event_score,list) and len(event_score)==2 and all(type(v) is int and v>=0 for v in event_score):
+            result+=f" · event score {event_score[0]}–{event_score[1]}"
         if kind=="goals_scored" and row.get("assist"):
             result+=f" · provider assist: {row['assist']}"
     return result
@@ -187,12 +190,18 @@ def standout(f,stats,minute,teams,fixtures,state,season_id):
         comparison="imbalance" if kind=="gap" else "single-team count"
         text=f"{clubs[side]}: {metric} {pair[side]} vs {pair[1-side]} · {comparison} above {round(100*rank)}% of {len(vals)} prior fixtures ({source})."
         candidates.append((rank,metric+":"+kind,side,str(value),text,False))
-    # Compare completed-match streak lengths with every club's historical streaks.
-    if feed.final(f):
+    # Only scoring/conceding streaks may extend before full time. Wins,
+    # unbeaten runs and clean sheets need a completed result.
+    if feed.final(f) or (feed.score(f) and sum(feed.score(f))>0):
         for side,tid in enumerate((f["team_h"],f["team_a"])):
             before=team_results(fixtures,tid,cutoff)
             after=team_results(fixtures,tid,cutoff,f["id"])
+            if not feed.final(f):
+                pair=feed.score(f) if side==0 else feed.score(f)[::-1]
+                after=before+[(cutoff,*pair)]
             for label,pred in PREDICATES.items():
+                if not feed.final(f) and label not in {"scoring","conceding"}:
+                    continue
                 value=streak(after,pred)
                 if value<2 or value==streak(before,pred):
                     continue
@@ -203,6 +212,8 @@ def standout(f,stats,minute,teams,fixtures,state,season_id):
                 if len(vals)<10:
                     continue
                 rank=ranks(vals,value)
+                if not feed.final(f) and rank<0.95:
+                    continue
                 text=f"{clubs[side]}: {value} consecutive league games ({label}) · above {round(100*rank)}% of {len(vals)} prior team-match streak states."
                 candidates.append((rank,"streak:"+label,side,str(value),text,True))
     if not candidates:
@@ -245,6 +256,15 @@ def observe(boot,fixtures,rich,state,now):
                 current.add(ident)
                 line=event_line(kind,players[pid],ordinal,snapshot)
                 obligation(state,ident,"event",group,f["event"],now,exp,line)
+                if ident not in prev.get("event_keys",[]) and state[ident].get("status")=="delivered":
+                    corrections=[(k,r) for k,r in state.items() if r.get("target_event")==ident and r.get("transition")=="removed"]
+                    for k,r in corrections:
+                        if r.get("status") in ACTIVE:
+                            r["status"]="retracted"
+                        elif r.get("status") in {"delivered","inflight"}:
+                            restore=group+":restore:"+digest(k)
+                            obligation(state,restore,"correction",group,f["event"],now,exp,
+                                       "Official FPL update: "+line+" was restored.",target_event=ident,transition="restored")
         old_keys=set(prev.get("event_keys",[]))
         for ident in old_keys-current:
             row=state.get(ident,{})
@@ -254,9 +274,10 @@ def observe(boot,fixtures,rich,state,now):
             elif row.get("status") in ACTIVE:
                 row["status"]="retracted"
             elif row.get("status")=="delivered":
-                correction=group+":correction:"+digest(ident,score)
+                revision=sum(r.get("target_event")==ident and r.get("transition")=="removed" for r in state.values())
+                correction=group+":correction:"+digest(ident,revision)
                 obligation(state,correction,"correction",group,f["event"],now,exp,
-                           "Official FPL correction: "+row["text"]+" was removed or revised.")
+                           "Official FPL correction: "+row["text"]+" was removed or revised.",target_event=ident,transition="removed")
         # Never relabel old goals as new. Current FPL totals remain the authority.
         meta["event_keys"]=sorted(current)
         if feed.final(f):
@@ -308,7 +329,8 @@ def observe(boot,fixtures,rich,state,now):
                           "top_goals":[[players[p]["web_name"],v] for p,v in goals.most_common(5)],
                           "top_assists":[[players[p]["web_name"],v] for p,v in assists.most_common(5)],
                           "average_points":event.get("average_entry_score") if event.get("data_checked") is True else None,
-                          "checked":event.get("data_checked") is True,"top_points":prior.get("top_points",[])}
+                          "checked":event.get("data_checked") is True,"top_points":prior.get("top_points",[]),
+                          "points_checked":prior.get("points_checked")}
         obligation(state,group+":summary","summary",group,gw,now,last+AGE,
                    f"GAMEWEEK {gw} SUMMARY · {len(matches)} fixtures · {state['_'+group]['goals']} goals")
     for row in state.values():
@@ -385,7 +407,8 @@ def render(state,keys,path):
             fit(d,"FPL points not yet officially checked.",65,y,1790,30)
         y+=55
         if meta.get("top_points"):
-            fit(d,"Top FPL points: "+", ".join(f"{n} {v}" for n,v in meta["top_points"]),65,y,1790,30)
+            prefix="Top FPL points: " if meta.get("points_checked") else "Provisional FPL point leaders: "
+            fit(d,prefix+", ".join(f"{n} {v}" for n,v in meta["top_points"]),65,y,1790,30)
         caption=f"GW{gw} complete: {len(rows)} fixtures, {meta['goals']} goals, {meta['clean_sheets']} clean sheets. All results, available match stats and leading contributors on the board."
     else:
         timing="FULL TIME" if meta["final"] else (f"{meta['minute']}' snapshot" if meta["minute"] is not None else "MATCH snapshot")
@@ -499,6 +522,23 @@ async def publish(state,client,save=checkpoint,guard=allowed,clock=now_utc):
         return await finish(client,state,batch,save,result)
 
 
+def priority_due(state,news,now):
+    """An older match batch gets a turn after a confirmed news publication.
+
+    Reconcile uncertain match receipts before allowing another publisher to send.
+    This prevents repeated urgent news from monopolizing every dispatch tick.
+    """
+    if any(r.get("status") in PENDING for r in state.values()):
+        return True
+    queued=[r for r in state.values() if r.get("status") in ACTIVE and fresh(r,now)]
+    if not queued or now-min(stamp(r["at"]) for r in queued)<timedelta(minutes=20):
+        return False
+    news_times=[stamp(r["last_updated"]) for r in news.get("stories",{}).values()
+                if r.get("x_post_id") and r.get("last_updated")]
+    live_times=[stamp(r["sent_at"]) for r in state.values() if r.get("status")=="sent" and r.get("sent_at")]
+    return bool(news_times) and (not live_times or max(news_times)>max(live_times))
+
+
 def collect():
     state=read_ledger(LEDGER)
     boot,fixtures=feed.official()
@@ -511,12 +551,12 @@ def collect():
         len(state.get("_"+key_for(season(boot),f),{}).get("rich",{}).get("stats",{}))>=len(feed.METRICS))]
     richer=feed.enrich(targets,teams,now,key)
     observe(boot,fixtures,richer,state,now_utc())
-    # Fetch official GW point leaders only after the FPL event is data-checked.
+    # Fetch current official GW point leaders. Provisional points are labeled.
     for k,row in list(state.items()):
         if row.get("kind")!="summary" or row.get("status") not in ACTIVE or not fresh(row,now_utc()):
             continue
         meta=state["_"+row["group"]]
-        if not meta.get("checked") or meta.get("top_points"):
+        if meta.get("top_points") and meta.get("points_checked")==meta.get("checked"):
             continue
         try:
             players={p["id"]:p["web_name"] for p in boot["elements"]}
@@ -524,6 +564,7 @@ def collect():
             vals=[(players[p["id"]],p["stats"]["total_points"]) for p in live["elements"]
                   if p["id"] in players and type(p["stats"]["total_points"]) is int]
             meta["top_points"]=sorted(vals,key=lambda v:(-v[1],v[0]))[:5]
+            meta["points_checked"]=meta["checked"]
         except (ValueError,KeyError,TypeError,AttributeError,feed.requests.RequestException) as exc:
             print(f"::warning::Official GW point leaders unavailable ({type(exc).__name__})")
     checkpoint(state)
@@ -532,11 +573,15 @@ def collect():
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
-    parser.add_argument("action",choices=("collect","publish"))
+    parser.add_argument("action",choices=("collect","publish","priority"))
     args=parser.parse_args()
     if args.action=="collect":
         collect()
     else:
         state=read_ledger(LEDGER)
-        if backlog(state,now_utc()) or any(r.get("status") in PENDING for r in state.values()):
+        news_path=Path("data/posted_news.json")
+        news=json.loads(news_path.read_text(encoding="utf-8")) if news_path.exists() else {}
+        if args.action=="priority" and not priority_due(state,news,now_utc()):
+            print("Immediate news retains the next turn.")
+        elif backlog(state,now_utc()) or any(r.get("status") in PENDING for r in state.values()):
             asyncio.run(publish(state,BufferX(os.getenv("BUFFER_X_API_KEY"))))

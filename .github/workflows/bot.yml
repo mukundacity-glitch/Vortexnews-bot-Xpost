@@ -163,6 +163,13 @@ jobs:
           FDR_NEWS_HOLD_FILE: ${{ runner.temp }}/fdr-news-hold
         run: python -u -m src.weekly_xg publish
 
+      - name: Offer an overdue match batch a fair publishing turn
+        if: ${{ !cancelled() && github.event_name == 'schedule' && steps.test_gate.outcome == 'success' && steps.rollout.outcome == 'success' && steps.rollout.outputs.mode == 'live' && vars.ENABLE_AUTOPOST != 'false' && vars.DRY_RUN != 'true' && vars.VERIFICATION_RECOVERY_COMPLETE == 'true' && github.ref == 'refs/heads/main' }}
+        env:
+          BUFFER_X_API_KEY: ${{ secrets.BUFFER_X_API_KEY }}
+        timeout-minutes: 5
+        run: python -u -m src.live_matches priority
+
       - name: Run bot
         id: run
         # A failed FDR source must not prevent authoritative news collection.

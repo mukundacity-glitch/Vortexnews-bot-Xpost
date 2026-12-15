@@ -148,3 +148,28 @@ def test_shared_account_guard_and_window(tmp_path,monkeypatch):
     Path(m.LEDGER).write_text(json.dumps({"_batch:x":{"status":"sent","sent_at":NOW.isoformat()}}))
     assert p.news_hold(NOW)=="live_posting_gap"
     assert p.news_hold(NOW+timedelta(minutes=5)) is None
+
+
+def test_overdue_match_queue_receives_fair_turn():
+    state={};m.observe(BOOT,[match()],{},state,NOW)
+    news={"stories":{"x":{"x_post_id":"123","last_updated":NOW.isoformat()}}}
+    assert not m.priority_due(state,news,NOW+timedelta(minutes=10))
+    assert m.priority_due(state,news,NOW+timedelta(minutes=21))
+    state["_batch:old"]={"status":"sent","sent_at":(NOW+timedelta(minutes=20)).isoformat()}
+    assert not m.priority_due(state,news,NOW+timedelta(minutes=21))
+
+def test_restored_goal_after_delivered_var_correction():
+    state={};m.observe(BOOT,[match()],{},state,NOW)
+    goal=next(k for k in items(state,"event") if ":goals_scored:" in k)
+    state[goal]["status"]="delivered"
+    m.observe(BOOT,[match(goals=0)],{},state,NOW+timedelta(minutes=1))
+    correction,=items(state,"correction")
+    state[correction]["status"]="delivered"
+    m.observe(BOOT,[match()],{},state,NOW+timedelta(minutes=2))
+    assert len(items(state,"correction"))==2
+    assert any(r.get("transition")=="restored" for r in items(state,"correction").values())
+
+def test_generic_club_name_mapping():
+    assert f.name_match({"name":"River City","short_name":"RVC"},"Riv City")
+    assert f.name_match({"name":"The Rovers","short_name":"WES"},"West Rovers")
+    assert not f.name_match({"name":"River City","short_name":"RVC"},"Forest City")
