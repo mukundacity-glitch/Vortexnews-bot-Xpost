@@ -20,3 +20,25 @@ def test_press_state_current_round_only_and_labelled():
 def test_source_date_future_and_wrong_gameweek():
     raw={"2026:GW16":{"schedule_checked":NOW.isoformat(),"timetable":{"2026-12-20":{"url":URL,"summary":["Man Utd: Fit"]},"2026-12-18":{"url":URL.replace("gameweek-16","gameweek-15"),"summary":["Man Utd: Fit"]}}}}
     assert not reports(raw,BOARD,NOW)
+
+
+def test_overnight_deadline_preserves_evening_gap(monkeypatch):
+    from src import conditional_digests as d, routine_policy
+    dl=datetime(2026,12,19,11,tzinfo=timezone.utc)
+    start,end=d.press_target(dl)
+    assert (start.weekday(),start.hour,start.minute)==(4,18,30)
+    assert end<dl-timedelta(minutes=150)
+    assert (start+timedelta(minutes=45)).hour==19
+    press={"key":"press:2026-08-15:16","start":start.isoformat(),"end":end.isoformat(),"expires":end.isoformat()}
+    price={"key":"price:2026-12-18","start":start.replace(hour=18,minute=0).isoformat(),"end":end.isoformat(),"expires":end.isoformat()}
+    state={"_plans":{"items":{"press":press,"price":price}}}
+    monkeypatch.setattr(d,"account_receipts",lambda *a:(False,[]))
+    monkeypatch.setattr(d,"cap_reached",lambda *a:False)
+    monkeypatch.setattr(d,"hold",lambda *a:False)
+    monkeypatch.setattr(routine_policy,"availability_hold",lambda n:False)
+    assert d.guard(start.replace(hour=18,minute=0),state,price)
+    assert not d.guard(start.replace(hour=18,minute=20),state,price)
+    assert d.guard(start,state,press)
+    assert d.reserved(start+timedelta(minutes=75),state,"press")
+    state[press["key"]]={"status":"sent"}
+    assert not d.reserved(start+timedelta(minutes=75),state,"press")
