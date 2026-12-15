@@ -47,9 +47,9 @@ def test_account_ledger_combines_all_publishers(tmp_path,monkeypatch):
     now=dt("2026-12-16T16:00:00+00:00")
     Path("data/posted_news.json").write_text(json.dumps({"posted_ids":[],"daily":{"count":1},"stories":{"a":{"x_post_id":"123","last_updated":(now-timedelta(hours=1)).isoformat()}}}))
     Path(x.LEDGER).write_text(json.dumps({"k":{"status":"sent","sent_at":(now-timedelta(minutes=10)).isoformat()}}))
-    assert p.news_hold(now)=="routine_posting_gap"
+    assert p.news_hold(now)=="account_minimum_gap"
     assert p.routine_gap(now)
-    assert p.news_hold(now+timedelta(minutes=20)) is None
+    assert p.news_hold(now+timedelta(minutes=35)) is None
     Path(x.LEDGER).write_text(json.dumps({"k":{"status":"awaiting"}}))
     assert p.news_hold(now)=="routine_receipt_pending"
 

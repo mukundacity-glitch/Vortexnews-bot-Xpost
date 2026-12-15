@@ -50,7 +50,7 @@ def test_exact_data_caption(board,weeks):
     payload,market = source_payload()
     for hour in (6,12,23):
         caption = editorial.render(board,payload,market,weeks,dt(f"2026-12-16T{hour:02}:00:00+00:00"))
-        assert 276 <= len(caption) <= 279 and caption.isascii()
+        assert 0 < len(caption) <= 280 and caption.isascii()
         assert caption.count("#") == 3 and "#FPL #GW16 " in caption
         assert "ARS" in caption
         assert {"03":"48.0h","04":"2.15","05":"2.35"}[board] in caption
@@ -62,7 +62,7 @@ def test_recovery_survives_missed_ticks_and_news_gap():
         [("2026-12-17:05","05")],[("2026-12-16:05","05")])
     news = {"stories":{"x":{"x_post_id":"123","last_updated":"2026-12-16T19:45:00+00:00"}}}
     assert f.recent_publication(now,{},news)
-    assert not f.recent_publication(dt("2026-12-16T20:16:00+00:00"),{},news)
+    assert not f.recent_publication(dt("2026-12-16T20:31:00+00:00"),{},news)
 
 def make_archive(path, *, stale=False, corrupt=False, covered=9):
     now = "2026-12-15T12:00:00+00:00" if stale else "2026-12-16T06:00:00+00:00"
@@ -94,7 +94,7 @@ def test_verified_archive_and_reject_bad_sources(tmp_path):
     now = dt("2026-12-16T12:00:00+00:00")
     path = tmp_path / "source.zip"
     _, caption = f.prepare(make_archive(path), "05", now)
-    assert "2.35 projected goals" in caption and "51%" in caption and 276 <= len(caption) <= 279
+    assert "2.35 projected goals" in caption and "51%" in caption and 0 < len(caption) <= 280
     for kwargs in ({"stale":True}, {"corrupt":True}, {"covered":0}):
         with pytest.raises(ValueError):
             f.prepare(make_archive(path, **kwargs), "05", now)

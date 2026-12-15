@@ -25,6 +25,6 @@ def test_validated_fdr_reserves_next_gap_and_news_resumes():
     now = datetime.now(timezone.utc)
     assert news_hold_reason({}, now, reserved_gap=True) == "fdr_validated_slot_waiting_for_gap"
     assert news_hold_reason({}, now) is None
-    state = {"slot": {"status": "sent", "sent_at": (now-timedelta(minutes=29)).isoformat()}}
+    state = {"slot": {"status": "sent", "sent_at": (now-timedelta(minutes=44)).isoformat()}}
     assert news_hold_reason(state, now) == "fdr_posting_gap"
     assert news_hold_reason(state, now+timedelta(minutes=1)) is None

@@ -1843,7 +1843,7 @@ async def _submit_buffer_x(client, caption, image, item, data):
         checkpoint_news_receipt(data)
         return False
     try:
-        post = await client.submit(caption, asset)
+        post = await client.submit(caption, asset, expires_at=official_news.parse_stamp(item.get("created_at"))+timedelta(hours=24)) if os.getenv("X_ACCOUNT_POLICY_REQUIRED")=="true" and official_news.parse_stamp(item.get("created_at")) else await client.submit(caption, asset)
     except BufferDeferred as exc:
         data.pop("buffer_x_pending", None)
         checkpoint_news_receipt(data)
@@ -2719,11 +2719,9 @@ async def build_draft(item, data, fpl):
 # Local/manual runs default to draft-only; the scheduled GitHub workflow can
 # opt into live posting through environment variables. --draft-only always wins.
 #
-# Policy: NEVER getting flagged is the priority. Posts go out one at a time,
-# spaced by human-like jitter (the real anti-flag mechanism). Highest-value
-# PLAYER news posts first (see EVENT_PRIORITY). Per-run and per-hour caps
-# defer overflow items to the next run rather than bursting. If X flags us,
-# the cooldown engages and blocks all posting until the back-off window clears.
+# Policy: comply with X's published rules. The production account gate uses
+# a durable minimum gap, rolling caps and provider backoff. No evasion or
+# claim of guaranteed protection from enforcement.
 # Any cap set to 0 or a negative number means "unlimited".
 ENABLE_AUTOPOST = ((os.getenv("ENABLE_AUTOPOST") or "false").strip().lower() == "true")
 MAX_POSTS_PER_RUN = _env_int("MAX_POSTS_PER_RUN", 10)

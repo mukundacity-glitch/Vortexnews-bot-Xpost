@@ -142,7 +142,7 @@ class BufferX:
             raise BufferError("Buffer did not return a ready card asset")
         return aid
 
-    async def submit(self, text, media_id):
+    async def submit(self, text, media_id, *, expires_at=None):
         ids = [media_id] if isinstance(media_id, str) else list(media_id)
         if not 1 <= len(ids) <= 4 or len(set(ids)) != len(ids):
             raise BufferRejected("X requires one to four distinct images")
@@ -152,6 +152,12 @@ class BufferX:
                 account_safety.reserve(text)
             except account_safety.Deferred as exc:
                 raise BufferDeferred(str(exc)) from None
+        if policy:
+            from src.routine_policy import window
+            now=account_safety.clock()
+            if not window(now) or (expires_at is not None and now>expires_at):
+                account_safety.outcome("rejected")
+                raise BufferDeferred("window_or_source_expired_after_checkpoint")
         try:
             post=await self._submit_request(text,ids)
         except BufferRejected:

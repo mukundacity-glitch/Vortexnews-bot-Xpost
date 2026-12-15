@@ -146,8 +146,8 @@ def test_shared_account_guard_and_window(tmp_path,monkeypatch):
     Path("data/fdr_x_receipts.json").write_text("{}")
     assert m.allowed(NOW)
     Path(m.LEDGER).write_text(json.dumps({"_batch:x":{"status":"sent","sent_at":NOW.isoformat()}}))
-    assert p.news_hold(NOW)=="live_posting_gap"
-    assert p.news_hold(NOW+timedelta(minutes=5)) is None
+    assert p.news_hold(NOW)=="account_minimum_gap"
+    assert p.news_hold(NOW+timedelta(minutes=45)) is None
 
 
 def test_overdue_match_queue_receives_fair_turn():
@@ -173,3 +173,16 @@ def test_generic_club_name_mapping():
     assert f.name_match({"name":"River City","short_name":"RVC"},"Riv City")
     assert f.name_match({"name":"The Rovers","short_name":"WES"},"West Rovers")
     assert not f.name_match({"name":"River City","short_name":"RVC"},"Forest City")
+
+
+def test_multiple_fixtures_share_one_paced_batch(tmp_path,monkeypatch):
+    state={}
+    m.observe(BOOT,[match(i=1),match(i=2,h=3,a=4),match(i=3,h=5,a=6)],{},state,NOW)
+    c=client()
+    c.upload_media=AsyncMock(side_effect=["a","b","c"])
+    assert len(m.pick_batch(state,NOW))==3
+    monkeypatch.setattr(m,"now_utc",lambda:NOW)
+    assert asyncio.run(m.publish(state,c,lambda s:None,lambda n:True,lambda:NOW))
+    c.submit.assert_awaited_once()
+    assert c.submit.await_args.args[1]==["a","b","c"]
+    assert all(r["status"]=="delivered" for r in items(state,"event").values())

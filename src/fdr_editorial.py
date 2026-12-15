@@ -1,7 +1,6 @@
-"""Evidence-based FDR captions: exactly 276-279 ASCII characters and three tags."""
+"""Evidence-based FDR captions: verified numerical facts and a concise decision takeaway."""
 from collections import defaultdict
 from datetime import datetime, timedelta
-from itertools import product
 from math import isfinite
 from statistics import mean
 from zoneinfo import ZoneInfo
@@ -116,108 +115,12 @@ def facts(board, payload, market, weeks, now):
                 f"next {count} known club fixtures. Shortest dated gap on this board.")
 
 
-HOOKS = {
-    "03": ("My rotation watch:", "My minutes watch:", "Fixture congestion:", "My squad planning:", "My fixture watch:"),
-    "04": ("My transfer radar:", "My six-GW plan:", "My fixture targets:", "My transfer plan:", "Planning ahead:"),
-    "05": ("My market read:", "My morning market:", "My captaincy radar:", "Today's market:", "My deadline watch:"),
-}
-ADVICE = {
-    "03": ("I'd prioritise secure starters over rotation punts.",
-           "I'd check minutes before committing to a crowded run.",
-           "I'd avoid assuming every first-choice player starts.",
-           "I'd favour nailed assets when fixtures pile up.",
-           "I'd check manager updates before making a transfer.",
-           "I'd weigh minutes risk alongside the league fixture.",
-           "I'd use this to identify teams with rotation risk.",
-           "I'd favour players with more secure expected minutes.",
-           "I'd assess rotation risk before buying into a good fixture."),
-    "04": ("I'd use this run to target nailed starters.",
-           "I'd favour regular starters over short-term punts.",
-           "I'd shortlist their attackers and compare minutes.",
-           "I'd plan transfers over six deadlines, not one.",
-           "I'd target secure minutes before chasing form.",
-           "I'd compare price and minutes before buying in.",
-           "I'd use this to plan transfers rather than chase points.",
-           "I'd look at attackers and defenders with secure starts.",
-           "I'd prioritise sustained upside over last week's points."),
-    "05": ("I'd shortlist captains and defenders from these numbers.",
-           "I'd pair the odds with expected minutes before buying.",
-           "I'd compare captaincy upside with reliable minutes.",
-           "I'd target secure starters in the strongest attacks.",
-           "I'd check team news before locking the captaincy.",
-           "I'd use the odds to compare my captaincy options.",
-           "I'd weigh attacking upside against likely minutes.",
-           "I'd use this as a shortlist, then check team news.",
-           "I'd compare the odds with minutes and ownership."),
-}
-FOLLOW = (
-    "Keep a playable bench.", "Wait for team news.", "Avoid unnecessary hits.",
-    "Check expected minutes.", "Protect your rank.", "Think beyond one GW.",
-    "Don't chase last week's points.", "Review the bench too.",
-    "Compare price and minutes.", "Use the data, not the hype.",
-    "Make each transfer count.", "Don't force a transfer.",
-    "Check the deadline first.", "No need to rush a move.",
-    "Look for a route to points.", "Plan your moves carefully.",
-    "Keep an eye on late flags.", "Avoid a rushed transfer.",
-    "Don't ignore the bench.", "Assess the risk first.",
-    "Compare your alternatives.", "Make the captaincy count.",
-    "Check the likely starting XI.", "Leave room to adapt.",
-    "Choose upside with minutes.", "Think about your squad.",
-    "Keep an eye on availability.", "Don't ignore minutes risk.",
-    "Consider the opportunity cost.", "Look beyond the headline.",
-)
-CONTEXT = {
-    "03": ("", "A league fixture alone doesn't tell the whole story.",
-           "Fixture congestion can change a player's appeal even when the FDR looks good.",
-           "Kickoff gaps are a rotation clue, not a prediction of the starting XI.",
-           "Compare the full club calendar with your bench cover before the deadline."),
-    "04": ("", "A good fixture run is only valuable if the player gets enough minutes.",
-           "Projected goals and clean sheets are expectations, not guaranteed returns.",
-           "Compare the whole fixture run with the cost of your proposed transfer.",
-           "A strong run across several deadlines is more useful than one favourable match."),
-    "05": ("", "These are market-implied expectations, not guaranteed FPL points.",
-           "The strongest team projection isn't automatically the best individual captain.",
-           "The market helps identify team upside; minutes determine who can benefit.",
-           "Clean-sheet odds matter for defenders, but price and minutes matter too."),
-}
-CLOSE = (
-    "", " What's your move?", " Who makes your XI?", " Who are you targeting?",
-    " Who gets your armband?", " What's your priority?", " Who would you back?",
-    " Are you holding or buying?", " Who's on your watchlist?", " What's your plan?",
-    " Who starts for you?", " Where would you invest?", " Who are you watching?",
-)
-
-
 def render(board, payload, market, weeks, now):
+    from src.editorial_copy import compose
     gw, fact = facts(board, payload, market, weeks, now)
-    tags = f"#FPL #GW{gw} #{DISCOVERY[board]}"
-    day = now.astimezone(ET).date().toordinal()
-    # Full, independently meaningful clauses only; never pad with spaces or cut facts.
-    options = []
-    # Keep the numerical claim immutable. Vary complete natural clauses,
-    # including shorter standalone alternatives and optional source context.
-    hooks = HOOKS[board] + ("", f"GW{gw} watch:", f"My GW{gw} read:")
-    followups = ("",) + FOLLOW + (
-        "Rank gains need minutes.", "Secure starts matter.", "Minutes matter.",
-        "Check your bench cover.", "Compare the latest team news.",
-        "I'd hold a transfer if the upside is marginal.",
-        "I'd rather roll a transfer than force a marginal move.",
-        "Good team numbers don't guarantee individual returns.",
-        "I'd balance the ceiling against the risk of an early substitution.",
-    )
-    contexts = CONTEXT[board] + ("Compare the alternatives first.",
-        "This is a shortlist, not a guarantee of points.",
-        "I'd use the board to compare upside and risk.",
-        "A secure starter with upside is worth more than an uncertain punt.",
-        "I'd take the fixture context into account before making any changes.")
-    for hook, advice, follow, context, close in product(hooks, ADVICE[board], followups, contexts, CLOSE):
-        if board != "05" and ("armband" in close or "captaincy" in follow):
-            continue
-        body = " ".join(part for part in (hook, fact, advice, follow, context, close.strip(), tags) if part)
-        if body.isascii() and 276 <= len(body) <= 279:
-            options.append(body)
-            if len(options) >= 128:
-                break
-    if not options:
-        raise ValueError("No evidence-led caption fits 276-279 characters")
-    return options[day % len(options)]
+    advice={
+        "03":"If you're buying from a congested side, favour secure minutes and keep bench cover.",
+        "04":"Shortlist their nailed assets and compare the six-GW gain against your current squad.",
+        "05":"Use the odds to shortlist captains and defenders; check individual minutes before locking in."
+    }[board]
+    return compose(fact,advice,["#FPL",f"#GW{gw}",f"#{DISCOVERY[board]}"])

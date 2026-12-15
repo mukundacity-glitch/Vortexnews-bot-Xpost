@@ -44,6 +44,9 @@ class VerifiedPostRenderer:
             raise RenderingError("refusing to render an unverified decision")
 
         event = decision.event_type
+        if decision.authority_kind == "direct_fpl_availability" and event in {EventType.INJURY, EventType.SUSPENSION}:
+            from src.editorial_copy import availability
+            return availability(decision.verified_facts,event.value)
         if event == EventType.TRANSFER:
             return self._render_transfer_template(decision)
         if event == EventType.PRESS_CONFERENCE:

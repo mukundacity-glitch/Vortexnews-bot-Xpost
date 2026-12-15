@@ -359,6 +359,22 @@ def pick(state,now):
     return sorted(groups[group],key=lambda k:({"event":0,"correction":1,"ft":2,"fact":3,"summary":4}[state[k]["kind"]],k))
 
 
+def pick_batch(state,now,max_groups=4):
+    """Batch distinct eligible fixtures, never put a GW summary before its fixtures."""
+    keys=pick(state,now)
+    if not keys or state[keys[0]]["kind"]=="summary":
+        return [keys] if keys else []
+    gw=state[keys[0]]["gw"]
+    view={k:dict(v) for k,v in state.items()}
+    batches=[]
+    while keys and len(batches)<max_groups and state[keys[0]]["gw"]==gw and state[keys[0]]["kind"]!="summary":
+        batches.append(keys)
+        for k in keys:
+            view[k]["status"]="delivered"
+        keys=pick(view,now)
+    return batches
+
+
 def font(size,bold=False):
     path="/usr/share/fonts/truetype/dejavu/DejaVuSans"+("-Bold" if bold else "")+".ttf"
     return ImageFont.truetype(path,size)
@@ -431,11 +447,13 @@ def render(state,keys,path):
             caption=f"{meta['scoreline']} | {timing} | {len(lines)} new match updates. Scorers, FPL assists, facts and available stats on the board."
     fit(d,"Source: official FPL fixtures"+(" + PitchAPI where available" if any(k in feed.METRICS for k in meta.get("stats",{})) or summary else "")+"  ·  — = unavailable  ·  No estimated event minutes",65,height-68,1790,23,False,"#b8c6d8")
     im.save(path,"PNG",optimize=True)
-    tags=f"\n#FPL #gw{gw} #PremierLeague"
-    # Weighted conservative limit; preserve complete facts in graphic.
-    while sum(2 if ord(c)>255 else 1 for c in caption+tags)>280:
-        caption=caption[:-1]
-    return caption.rstrip()+tags
+    from src.editorial_copy import compose,match_takeaway
+    tags=["#FPL",f"#gw{gw}","#PremierLeague"]
+    takeaway=match_takeaway(meta,lines)
+    try:
+        return compose(caption,takeaway,tags)
+    except ValueError:
+        return compose(meta.get("scoreline",f"GW{gw} complete.")+" Verified match details on the board.",takeaway,tags)
 
 
 def allowed(now):
@@ -484,17 +502,38 @@ async def publish(state,client,save=checkpoint,guard=allowed,clock=now_utc):
     now=clock()
     if not guard(now):
         return False
-    keys=pick(state,now)
-    if not keys:
+    batches=pick_batch(state,now)
+    if not batches:
         return False
+    keys=[key for group in batches for key in group]
     # No new external mutation before a durable reservation.
     await client.verify_account()
     with tempfile.TemporaryDirectory() as td:
-        path=Path(td)/"live-match.png"
-        caption=render(state,keys,path)
-        with Image.open(path) as image:
-            image.verify()
-        asset=await client.upload_media(path)
+        from src.editorial_copy import compose
+        captions=[]; assets=[]; summaries=[]
+        for i,group in enumerate(batches):
+            path=Path(td)/f"live-match-{i}.png"
+            captions.append(render(state,group,path))
+            with Image.open(path) as image:
+                image.verify()
+            assets.append(await client.upload_media(path))
+            meta=state["_"+state[group[0]]["group"]]
+            summaries.append(meta.get("scoreline",""))
+        if len(batches)==1:
+            caption=captions[0]
+        else:
+            gw=state[keys[0]]["gw"]
+            fact=f"GW{gw}: "+"; ".join(summaries)+". "
+            # Name a new scorer or assist where there is one, so a changed
+            # match state is visibly distinct rather than a repeated template.
+            first=next((state[k]["text"] for k in keys if state[k]["kind"]=="event"),None)
+            if first:
+                fact+=first+". "
+            try:
+                caption=compose(fact,"Review the returns and minutes before chasing points.",["#FPL",f"#gw{gw}","#PremierLeague"])
+            except ValueError:
+                caption=compose(f"GW{gw}: "+"; ".join(summaries)+". "+f"{len(keys)} new updates on the boards.","Review minutes before chasing returns.",["#FPL",f"#gw{gw}","#PremierLeague"])
+        asset=assets[0] if len(assets)==1 else assets
         if not guard(clock()) or not all(fresh(state[k],clock()) for k in keys):
             return False
         batch="_batch:"+digest(keys)
@@ -510,7 +549,10 @@ async def publish(state,client,save=checkpoint,guard=allowed,clock=now_utc):
                 state[k]["status"]="queued"
             save(state); return False
         try:
-            result=await client.submit(caption,asset)
+            if os.getenv("X_ACCOUNT_POLICY_REQUIRED")=="true":
+                result=await client.submit(caption,asset,expires_at=min(stamp(state[k]["expires"]) for k in keys))
+            else:
+                result=await client.submit(caption,asset)
         except BufferDeferred as exc:
             row["status"]="rejected"
             for k in keys:

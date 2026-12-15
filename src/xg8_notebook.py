@@ -75,11 +75,18 @@ def build(report, slot, root):
             raise ValueError("Report source retrieval is stale")
         out = root / "ready"
         out.mkdir(exist_ok=False)
+        from src.editorial_copy import report_caption
         for p in (graphic, caption, metadata):
             (out / p.name).write_bytes(p.read_bytes())
+        # Preserve the exact notebook and data; the published caption is an
+        # editorial wrapper around the verified source caption.
+        body=report_caption(report,body)
+        if engine.x_len(body)>280:
+            raise ValueError("Edited caption exceeds X limit")
+        (out / "1.txt").write_text(body+"\n",encoding="utf-8")
         manifest = {"slot":slot,"report":report,"generated_at":checked.isoformat(),
                     "source_sha256":SOURCE_SHA256,
-                    "sha256":{p.name:sha(p.read_bytes()) for p in (graphic,caption,metadata)}}
+                    "sha256":{p.name:sha((out / p.name).read_bytes()) for p in (graphic,caption,metadata)}}
         (out / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
         print(f"Verified {report}, 2160x3840, {engine.x_len(body)} weighted characters")
     finally:
