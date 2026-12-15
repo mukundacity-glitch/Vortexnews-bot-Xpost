@@ -1959,6 +1959,8 @@ def _render_fotmob_move(move, path, fpl=None):
 
 
 async def post_item(post_client, item, data):
+    if _env_flag("DAILY_AVAILABILITY_ONLY") and not item.get("_fotmob_confirmed"):
+        return False
     transfer = _fotmob_move(item)
     v2_decision = None
     if item.get("_fotmob_confirmed"):
@@ -2432,7 +2434,7 @@ async def scrape(data, fpl=None, verification_runtime=None):
 
     # No media, social searches, club sites or corroboration sources are polled.
     # The only separate adapter reads FotMob Confirmed transfers.
-    fpl_items = fetch_fpl_injury_news(fpl, data)
+    fpl_items = [] if _env_flag("DAILY_AVAILABILITY_ONLY") else fetch_fpl_injury_news(fpl, data)
     now = datetime.now(timezone.utc).isoformat()
     items = []
     for item in fpl_items:
@@ -2786,7 +2788,7 @@ def _positive_cap(value):
 def _live_event_allowed(item: dict) -> bool:
     if item.get("_fotmob_confirmed"):
         return _fotmob_move(item) is not None
-    return str(item.get("event") or "").lower() in LIVE_POST_EVENT_NAMES
+    return not _env_flag("DAILY_AVAILABILITY_ONLY") and str(item.get("event") or "").lower() in LIVE_POST_EVENT_NAMES
 
 
 def _recent_post_count(data, within_seconds):

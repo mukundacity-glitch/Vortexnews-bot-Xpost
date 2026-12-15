@@ -3,13 +3,15 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 import json
+import os
 import requests
 
 ET = ZoneInfo("America/New_York")
 FIXTURES = "https://fantasy.premierleague.com/api/fixtures/"
 from src.account_safety import GAP, DAILY, WEEKLY, hold as budget_hold
 LIVE_LEDGER = "data/live_match_receipts.json"
-LEDGERS = ("data/fdr_x_receipts.json", "data/xg8_receipts.json", "data/telegram_x_mirror.json", LIVE_LEDGER)
+AVAILABILITY_LEDGER = "data/daily_availability_receipts.json"
+LEDGERS = ("data/fdr_x_receipts.json", "data/xg8_receipts.json", "data/telegram_x_mirror.json", LIVE_LEDGER, AVAILABILITY_LEDGER)
 
 
 def stamp(value):
@@ -106,14 +108,23 @@ def live_backlog(now=None):
                for row in read_ledger(LIVE_LEDGER).values())
 
 
+def availability_hold(now):
+    if os.getenv("DAILY_AVAILABILITY_ONLY")!="true":
+        return False
+    from src.daily_availability import reserve_slot
+    return reserve_slot(now,read_ledger(AVAILABILITY_LEDGER))
+
+
 def routine_send_allowed(exclude=None):
     now = datetime.now(timezone.utc)
     pending, times = account_receipts(exclude)
     return (not pending and not cap_reached(now, times)
-            and not budget_hold(now,times) and not live_backlog(now) and routine_allowed(now))
+            and not budget_hold(now,times) and not availability_hold(now) and not live_backlog(now) and routine_allowed(now))
 
 
 def news_hold(now):
+    if availability_hold(now):
+        return "daily_availability_reserved_slot"
     if not window(now):
         return "outside_posting_window"
     pending,times=account_receipts("news")

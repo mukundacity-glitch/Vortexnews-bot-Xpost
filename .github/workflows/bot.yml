@@ -59,6 +59,7 @@ jobs:
 
     env:
       BOT_PAUSED: ${{ vars.BOT_PAUSED }}
+      DAILY_AVAILABILITY_ONLY: 'true'
 
     steps:
       - name: Enable near real-time monitor
@@ -130,6 +131,8 @@ jobs:
       - name: Mandatory verification test gate
         id: test_gate
         if: steps.window.outputs.should_run == 'true'
+        env:
+          DAILY_AVAILABILITY_ONLY: 'false'
         run: python -m pytest -q
 
       - name: Resolve approved Buffer rollout
@@ -145,6 +148,15 @@ jobs:
           PITCHAPI_API_KEY: ${{ secrets.PITCHAPI_API_KEY || secrets.PITCH_API_KEY || secrets.PITCHAPI_KEY }}
         timeout-minutes: 5
         run: python -u -m src.live_matches collect
+
+      - name: Collect official availability and publish one daily combined board
+        if: ${{ !cancelled() && steps.test_gate.outcome == 'success' && steps.rollout.outcome == 'success' && vars.VERIFICATION_RECOVERY_COMPLETE == 'true' && github.ref == 'refs/heads/main' }}
+        env:
+          BUFFER_X_API_KEY: ${{ secrets.BUFFER_X_API_KEY }}
+          X_ACCOUNT_POLICY_REQUIRED: 'true'
+          AVAILABILITY_PUBLISH: ${{ steps.rollout.outputs.mode == 'live' && vars.ENABLE_AUTOPOST != 'false' && vars.DRY_RUN != 'true' && 'true' || 'false' }}
+        timeout-minutes: 8
+        run: python -u -m src.daily_availability
 
       - name: Publish due FDR edition before new news, if eligible
         if: ${{ !cancelled() && github.event_name == 'schedule' && steps.test_gate.outcome == 'success' && steps.rollout.outputs.mode == 'live' && vars.ENABLE_AUTOPOST != 'false' && vars.DRY_RUN != 'true' && vars.VERIFICATION_RECOVERY_COMPLETE == 'true' && github.ref == 'refs/heads/main' }}
