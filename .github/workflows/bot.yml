@@ -214,7 +214,7 @@ jobs:
           DRY_RUN: ${{ vars.DRY_RUN || 'false' }}
           VERIFICATION_V2_ALLOW_DB_REBUILD: ${{ vars.VERIFICATION_V2_ALLOW_DB_REBUILD }}
           LIVE_EVENT_SCOPE: injury,suspension
-          FOTMOB_CONFIRMED_TRANSFERS: 'true'
+          FOTMOB_CONFIRMED_TRANSFERS: 'false'
           SAVE_DRAFTS_TO_DISK: false
           MAX_POSTS_PER_RUN: 1
           MAX_POSTS_PER_HOUR: 2
@@ -322,6 +322,8 @@ jobs:
           DRY_RUN: 'true'
           VERIFICATION_V2_LIVE: 'I_ACCEPT_STRICT_V2'
           VERIFICATION_V2_ALLOW_DB_REBUILD: ''
+          DAILY_AVAILABILITY_ONLY: 'false'
+          CONDITIONAL_DIGESTS_ONLY: 'false'
           LIVE_EVENT_SCOPE: injury,suspension
           FOTMOB_CONFIRMED_TRANSFERS: 'true'
           SAVE_DRAFTS_TO_DISK: 'true'

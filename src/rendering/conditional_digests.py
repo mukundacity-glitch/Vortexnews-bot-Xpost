@@ -107,8 +107,8 @@ def press(board,now,root):
         x=24+(i//10)*950;y=160+(i%10)*99
         d.rounded_rectangle((x,y,x+922,y+91),radius=10,fill="#382457",outline="#a76af3",width=2)
         fit(d,(x+15,y+5),c["club"],890,32,True,WHITE)
-        text=", ".join(f"{r['name']} ({STATUS[r['status']]})" for r in c["updates"][:2]) or "No fresh official update reported"
-        if len(c["updates"])>2:text+=f" +{len(c['updates'])-2} more"
+        text=", ".join(f"{r['name']} ({STATUS[r['status']]})" for r in c["updates"][:1]) or "No fresh official update reported"
+        if len(c["updates"])>1:text+=f" +{len(c['updates'])-1} more"
         fit(d,(x+15,y+48),text,890,25,False,MUTED)
     footer(im,"Official FPL API • No manager quotes or conference completion claims • Check final team news")
     p=root/"deadline-overview.png";im.save(p,optimize=True);pages=[p]
@@ -125,7 +125,8 @@ def press(board,now,root):
             y=150
             for (club,r),ls,rh in zip(group,lines,heights):
                 dr.rounded_rectangle((18,y,1422,y+rh-6),radius=9,fill="#20334d")
-                fit(dr,(35,y+7),f"{r['name']} • {club} • {STATUS[r['status']]}",1370,30,True,WHITE)
+                chance=f" • {r['chance']}% chance" if type(r.get("chance")) is int and 0<=r["chance"]<=100 and r["status"]!="a" else ""
+                fit(dr,(35,y+7),f"{r['name']} • {club} • {STATUS[r['status']]}"+chance,1370,30,True,WHITE)
                 for j,line in enumerate(ls):dr.text((35,y+50+j*32),line,font=font(27),fill=MUTED)
                 y+=rh
             footer(img,"Official FPL API • Notes updated in the past 24 hours")

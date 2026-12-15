@@ -1,7 +1,6 @@
 """Single serialized publisher for morning transfers, price watch and deadline team news."""
 from datetime import datetime,timedelta,timezone
 from pathlib import Path
-from collections import Counter
 from dataclasses import asdict
 from math import isfinite
 import asyncio
@@ -68,7 +67,9 @@ def transfer_rows(boot,state,legacy,now,fetch=fm.fetch_confirmed):
     except (ValueError,KeyError,TypeError,AttributeError,OSError,fm.requests.RequestException) as exc:
         print(f"::warning::FotMob unavailable ({type(exc).__name__}); FPL registration collection continues")
         new=[]
-    new+=official_news.roster_moves(boot,memory,now)
+    # Each source is independent. A missing FPL snapshot cannot suppress confirmed FotMob deals.
+    if boot is not None:
+        new+=official_news.roster_moves(boot,memory,now)
     for m in new:
         if m.is_fresh(now):
             queue[m.key]=dict(asdict(m),published=m.published.isoformat())
@@ -184,18 +185,21 @@ def make_plans(boot,fixtures,state,legacy,now,fetch=fm.fetch_confirmed):
     if candidates and not sent(state,"transfer:"+day):
         plans["transfer"]={"key":"transfer:"+day,"start":morning.isoformat(),"end":at_local(now,20).isoformat(),
                           "expires":min(stamp(r["published"])+AGE for r in candidates).isoformat(),"data":candidates}
-    deadline=next_fpl_deadline(boot,now=now)
+    deadline=next_fpl_deadline(boot,now=now) if boot is not None else None
     if deadline:
         start,end=press_target(deadline)
         event=next(e for e in boot["events"] if stamp(e["deadline_time"])==deadline)
         first=min(stamp(e["deadline_time"]) for e in boot["events"])
         key=f"press:{first.date()}:{event['id']}"
         if start-GAP<=now<=end and not sent(state,key):
-            board=press_board(boot,fixtures,now,deadline)
-            expires=min([end]+[stamp(r["source_at"])+AGE for c in board["clubs"] for r in c["updates"]])
-            plans["press"]={"key":key,"start":start.isoformat(),"end":end.isoformat(),"expires":expires.isoformat(),"data":board}
+            try:
+                board=press_board(boot,fixtures,now,deadline)
+                expires=min([end]+[stamp(r["source_at"])+AGE for c in board["clubs"] for r in c["updates"]])
+                plans["press"]={"key":key,"start":start.isoformat(),"end":end.isoformat(),"expires":expires.isoformat(),"data":board}
+            except (KeyError,TypeError,ValueError,AttributeError) as exc:
+                print(f"::warning::Deadline data unavailable ({type(exc).__name__}); independent deals remain eligible")
     # A projection is routine content, not breaking news. Keep existing matchday hold.
-    if at_local(now,18)-GAP<=now<at_local(now,20) and not matchday(fixtures,now) and not sent(state,"price:"+day):
+    if boot is not None and at_local(now,18)-GAP<=now<at_local(now,20) and not matchday(fixtures,now) and not sent(state,"price:"+day):
         try:
             board=projections(boot,now)
             if new_price(board,state):
@@ -212,8 +216,12 @@ def valid(plan,now,state,lead=timedelta(0)):
     return not sent(state,plan["key"]) and stamp(plan["start"])-lead<=now<min(stamp(plan["end"]),stamp(plan["expires"]))
 
 
-def reserved(now,state):
-    return window(now) and any(valid(plan,now,state,GAP) for plan in state.get("_plans",{}).get("items",{}).values())
+def reserved(now,state,kind=None):
+    # Protect the intended slot, not an entire day of routine publishing when
+    # a source or individual digest remains blocked. Delayed plans still get
+    # first consideration at each tick, until their freshness window closes.
+    return window(now) and any(valid(plan,now,state,GAP) and now<stamp(plan["start"])+timedelta(minutes=60)
+                              for name,plan in state.get("_plans",{}).get("items",{}).values() if kind is None or name==kind)
 
 
 def guard(now,state,plan):
@@ -281,7 +289,11 @@ async def run():
         if enabled:
             c=BufferX(os.getenv("BUFFER_X_API_KEY"));await c.verify_account();await reconcile(c,state,pending[0])
         return
-    boot,fixtures=live_match_feed.official()
+    try:
+        boot,fixtures=live_match_feed.official()
+    except (ValueError,KeyError,TypeError,AttributeError,live_match_feed.requests.RequestException) as exc:
+        print(f"::warning::Official FPL snapshot unavailable ({type(exc).__name__}); independent FotMob transfers still eligible")
+        boot,fixtures=None,None
     p=Path("data/posted_news.json");legacy=json.loads(p.read_text()) if p.exists() else {}
     now=clock();plans=make_plans(boot,fixtures,state,legacy,now)
     checkpoint(state)
