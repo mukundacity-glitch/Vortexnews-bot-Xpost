@@ -131,6 +131,8 @@ jobs:
       - name: Mandatory verification test gate
         id: test_gate
         if: steps.window.outputs.should_run == 'true'
+        env:
+          DAILY_AVAILABILITY_ONLY: 'false'
         run: python -m pytest -q
 
       - name: Resolve approved Buffer rollout

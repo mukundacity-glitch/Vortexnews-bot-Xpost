@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 
 from src import official_news, live_match_feed
+import hashlib
 from src.account_safety import hold
 from src.availability_receipts import published_updates
 from src.buffer_x import BufferX, BufferRejected, BufferDeferred, BufferError, receipt
@@ -131,11 +132,19 @@ async def publish(client,state,save=checkpoint,check=guard,now_fn=clock,renderer
     await client.verify_account()
     with tempfile.TemporaryDirectory() as td:
         paths,caption=await asyncio.to_thread(renderer,rows,state["_candidates"]["gw"],now,Path(td))
+        from PIL import Image
+        for path in paths:
+            with Image.open(path) as image:
+                if image.format!="PNG" or min(image.size)<300:
+                    raise ValueError("Invalid availability attachment")
+                image.verify()
+        if not 1<=len(paths)<=4 or len(caption)>280:
+            raise ValueError("Availability board exceeds X post limits")
         assets=[await client.upload_media(p) for p in paths]
         expires=min(stamp(r["source_at"])+timedelta(hours=24) for r in rows)
         if not check(now_fn(),state) or now_fn()>expires or day(now_fn())!=key:
             return False
-        row=state[key]={"status":"reserved","states":[r["state"] for r in rows],"update_ids":[r["id"] for r in rows],"count":len(rows)}
+        row=state[key]={"status":"reserved","states":[r["state"] for r in rows],"update_ids":[r["id"] for r in rows],"count":len(rows),"graphics_sha256":[hashlib.sha256(p.read_bytes()).hexdigest() for p in paths]}
         save(state)
         if not check(now_fn(),state) or now_fn()>expires or day(now_fn())!=key:
             row["status"]="retry"; save(state); return False

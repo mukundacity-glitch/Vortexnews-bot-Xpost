@@ -48,3 +48,27 @@ def test_combined_render_and_receipt(tmp_path,monkeypatch):
     asyncio.run(run())
     client.submit.assert_awaited_once()
     assert state[d.day(NOW)]["status"]=="sent"
+
+
+def test_individual_news_disabled_only_in_production_mode(monkeypatch):
+    import main
+    monkeypatch.setenv("DAILY_AVAILABILITY_ONLY","true")
+    assert not main._live_event_allowed({"event":"injury"})
+    assert not main._live_event_allowed({"event":"suspension"})
+    assert not asyncio.run(main.post_item(Mock(),{"event":"injury"},{}))
+
+def test_shared_reservation_and_receipt_ledger(monkeypatch,tmp_path):
+    import json
+    from src import routine_policy as p
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("DAILY_AVAILABILITY_ONLY","true")
+    Path("data").mkdir()
+    s={}; before=NOW-timedelta(minutes=45)
+    d.observe(boot(at=before),[],s,{},before)
+    Path(d.LEDGER).write_text(json.dumps(s))
+    assert p.availability_hold(before)
+    assert p.news_hold(before)=="daily_availability_reserved_slot"
+    s[d.day(NOW)]={"status":"sent","sent_at":NOW.isoformat()}
+    Path(d.LEDGER).write_text(json.dumps(s))
+    assert not p.availability_hold(NOW)
+    assert NOW in p.account_receipts()[1]

@@ -86,18 +86,17 @@ def render(rows,gw,now,root,portrait_loader=portrait):
             own_label=f"OWN {own:.1f}%" if own>=0 else "OWN —"
             fit(d,(WIDTH-300,y+11),own_label,275,27,True)
             chance=r.get("chance")
-            detail="Available" if r["status"]=="a" else f"Chance {chance}%" if type(chance) is int else "Chance not stated"
-            fit(d,(WIDTH-300,y+49),detail,275,24,True,COLORS[cat])
+            detail="Available" if r["status"]=="a" else f"Chance {chance}%" if type(chance) is int else "Chance —"
+            fit(d,(WIDTH-300,y+49),detail,140 if r.get("fdr") is not None else 275,22,True,COLORS[cat])
             for j,line in enumerate(lines): d.text((165,y+94+j*32),line,font=font(27),fill="#15261b")
             fdr=r.get("fdr")
             if fdr is not None:
-                fit(d,(WIDTH-155,y+80),f"FDR {fdr}/5",130,22,True)
+                fit(d,(WIDTH-155,y+49),f"FDR {fdr}/5",130,22,True)
             y+=rh
         d.rectangle((0,height-55,WIDTH,height),fill="#c9f1ca")
         fit(d,(25,height-43),"Official FPL data • Changed statuses only • Availability does not guarantee a start",WIDTH-50,24,True,"#092030")
         path=Path(root)/f"availability-{i}.png"; im.save(path,optimize=True); paths.append(path)
     counts={k:sum(category(r)==k for r in rows) for k in GROUPS}
-    lead=max(rows,key=ownership)
     caption=(f"GW{gw} team news: {len(rows)} new FPL updates — {counts[GROUPS[0]]} injury/unavailable, "
              f"{counts[GROUPS[1]]} suspended, {counts[GROUPS[2]]} doubts, {counts[GROUPS[3]]} back available. "
              "Check bench cover and minutes before using a transfer.\n\n#FPL #FPLTeamNews #PremierLeague")
