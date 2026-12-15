@@ -128,3 +128,33 @@ def test_ambiguous_submission_is_never_replayed():
             await f.reconcile(client,state["slot"],state,save=lambda x:None)
     asyncio.run(run())
     client.submit.assert_awaited_once()
+
+
+def test_valid_due_board_reserves_news_gap_but_invalid_board_does_not(monkeypatch, tmp_path):
+    from datetime import timezone
+    from pathlib import Path
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "posted_news.json").write_text(json.dumps({"stories": {}}))
+    hold = tmp_path / "hold"
+    monkeypatch.setenv("FDR_NEWS_HOLD_FILE", str(hold))
+    monkeypatch.setattr(f, "load_state", lambda: {})
+    monkeypatch.setattr(f, "recovery_slots", lambda *args: ([("slot", "05")], []))
+    monkeypatch.setattr(f, "download_latest", lambda *args: (1, 2))
+    monkeypatch.setattr(f, "recent_publication", lambda *args: True)
+    client = Mock(side_effect=AssertionError("gap must prevent Buffer submission"))
+    monkeypatch.setattr(f, "BufferX", client)
+    monkeypatch.setattr(f, "prepare", lambda *args: (b"graphic", "validated caption"))
+    asyncio.run(f.main())
+    assert hold.exists()
+    client.assert_not_called()
+
+    hold.unlink()
+    def invalid(*args):
+        raise ValueError("stale evidence")
+    monkeypatch.setattr(f, "prepare", invalid)
+    with pytest.raises(ValueError, match="No due FDR edition"):
+        asyncio.run(f.main())
+    assert not hold.exists()
+    client.assert_not_called()

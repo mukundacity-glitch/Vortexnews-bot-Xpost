@@ -4,7 +4,7 @@ The confirmed one-post Buffer canary has completed. A legacy `BUFFER_X_MODE=cana
 is promoted to live only when the tracked ledger contains its matching X permalink.
 `BUFFER_X_MODE=off`, `ENABLE_AUTOPOST=false`, `BOT_PAUSED=true`, and `DRY_RUN=true`
 remain explicit operator controls. Unconfirmed canaries remain manual-only.
-Push events never publish; scheduled and manual production runs use the newest main.
+Code pushes run the separate Python test workflow, not the publisher; PR checks have an isolated concurrency group. Scheduled and manual production runs use the newest main.
 
 The existing twenty-minute bot tick is the sole automatic X publishing worker.
 It checks due FDR editions first, then collects news; a validated FDR edition may

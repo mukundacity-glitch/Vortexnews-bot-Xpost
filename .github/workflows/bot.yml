@@ -13,14 +13,12 @@ on:
       - "src/rendering/players_to_consider.py"
       - "tests/test_players_to_consider.py"
       - ".github/workflows/bot.yml"
-  push:
-    branches: [main]
 permissions:
   contents: write
   actions: write  # validated cache persistence
 
 concurrency:
-  group: fpl-vortex-bot
+  group: ${{ github.event_name == 'pull_request' && format('bot-pr-{0}', github.run_id) || 'fpl-vortex-bot' }}
   cancel-in-progress: false
 jobs:
   verify-five-picks-odds:
@@ -160,7 +158,7 @@ jobs:
           BUFFER_X_API_KEY: ${{ secrets.BUFFER_X_API_KEY }}
           BUFFER_X_MODE: ${{ steps.rollout.outputs.mode }}
           FDR_NEWS_HOLD_FILE: ${{ runner.temp }}/fdr-news-hold
-          ENABLE_AUTOPOST: ${{ vars.ENABLE_AUTOPOST != 'false' && github.event_name != 'push' && (steps.rollout.outputs.mode == 'live' || (steps.rollout.outputs.mode == 'canary' && github.event_name == 'workflow_dispatch')) && 'true' || 'false' }}
+          ENABLE_AUTOPOST: ${{ vars.ENABLE_AUTOPOST != 'false' && (steps.rollout.outputs.mode == 'live' || (steps.rollout.outputs.mode == 'canary' && github.event_name == 'workflow_dispatch')) && 'true' || 'false' }}
           VERIFICATION_V2_LIVE: ${{ vars.VERIFICATION_V2_LIVE || 'true' }}
           DRY_RUN: ${{ vars.DRY_RUN || 'false' }}
           VERIFICATION_V2_ALLOW_DB_REBUILD: ${{ vars.VERIFICATION_V2_ALLOW_DB_REBUILD }}
@@ -259,7 +257,7 @@ jobs:
       # All preview changes remain in the ephemeral runner, never in production state.
       - name: Generate fresh verified graphics without X publishing
         id: graphics_preview
-        if: steps.verify_db.outcome == 'success' && vars.VERIFICATION_RECOVERY_COMPLETE != 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        if: steps.verify_db.outcome == 'success' && vars.VERIFICATION_RECOVERY_COMPLETE != 'true' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
         env:
           ENABLE_AUTOPOST: 'false'
           DRY_RUN: 'true'
