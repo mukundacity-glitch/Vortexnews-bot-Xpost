@@ -135,6 +135,7 @@ jobs:
         if: steps.window.outputs.should_run == 'true' && vars.VERIFICATION_RECOVERY_COMPLETE == 'true' && github.ref == 'refs/heads/main'
         env:
           X_PUBLISHER: buffer
+          NEWS_DURABLE_RECEIPTS: 'true'
           BUFFER_X_API_KEY: ${{ secrets.BUFFER_X_API_KEY }}
           BUFFER_X_MODE: ${{ vars.BUFFER_X_MODE }}
           ENABLE_AUTOPOST: ${{ vars.ENABLE_AUTOPOST != 'false' && (vars.BUFFER_X_MODE == 'live' || (vars.BUFFER_X_MODE == 'canary' && github.event_name == 'workflow_dispatch')) && 'true' || 'false' }}
@@ -178,7 +179,7 @@ jobs:
         run: python tools/v2_report.py || true
 
       - name: Persist state (dedup, daily count, deferred queue)
-        if: steps.window.outputs.should_run == 'true' && vars.VERIFICATION_RECOVERY_COMPLETE == 'true' && github.ref == 'refs/heads/main'
+        if: always() && steps.window.outputs.should_run == 'true' && vars.VERIFICATION_RECOVERY_COMPLETE == 'true' && github.ref == 'refs/heads/main'
         run: |
           git config user.name "fpl-vortex-bot"
           git config user.email "bot@users.noreply.github.com"
@@ -196,7 +197,8 @@ jobs:
               sleep 3
             done
             if [ -z "$pushed" ]; then
-              echo "WARNING: could not push bot state after retries; will re-attempt next run."
+              echo "::error::Could not persist bot state; inspect delivery receipts before retrying."
+              exit 1
             fi
           fi
 

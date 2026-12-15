@@ -160,7 +160,9 @@ class VerifiedPostRenderer:
             str(value or "")
             for value in (facts.get("suspension_status"), facts.get("return_date"))
         ).casefold()
-        if any(token in status_text for token in ("served", "completed", "complete")):
+        if facts.get("fpl_status") in {"a","s"}:
+            status = "AVAILABLE" if facts["fpl_status"] == "a" else "SUSPENDED"
+        elif any(token in status_text for token in ("served", "completed", "complete")):
             status = "COMPLETED"
         elif any(token in status_text for token in ("return", "available", "eligible")):
             status = "RETURNING"
@@ -175,6 +177,10 @@ class VerifiedPostRenderer:
         elif facts.get("suspension_length"):
             context += f" – {self._cap(facts['suspension_length'], 34)}"
 
+        if facts.get("fpl_source_at"):
+            from datetime import datetime, timezone
+            observed = datetime.fromisoformat(facts["fpl_source_at"]).astimezone(timezone.utc)
+            context = self._cap(context, 79) + f" | {observed:%d %b %H:%M} UTC"
         description = [
             f"⛔ FPL SUSPENSION UPDATE — {self._cap(player, 42)}",
             self._cap(context, 104),
@@ -195,10 +201,15 @@ class VerifiedPostRenderer:
 
         injury, return_text = injury_display_parts(facts)
         status = injury_display_status(facts)
+        detail = f"{club} | {injury}" + (f" – {return_text}" if return_text else "")
+        if facts.get("fpl_source_at"):
+            from datetime import datetime, timezone
+            observed = datetime.fromisoformat(facts["fpl_source_at"]).astimezone(timezone.utc)
+            detail = self._cap(detail, 89) + f" | {observed:%d %b %H:%M} UTC"
         description = [
             f"🚑 FPL INJURY UPDATE — {self._cap(player, 42)}",
             self._cap(
-                f"{club} | {injury} – {return_text}",
+                detail,
                 112,
             ),
             f"Status: {status}",

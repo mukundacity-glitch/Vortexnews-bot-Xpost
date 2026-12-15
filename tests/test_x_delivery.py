@@ -116,19 +116,11 @@ def publication(monkeypatch, tmp_path):
     element = fpl["elements"][0]
     element.update(code=101, status="i", news="Hamstring injury.", news_added=now,
                    chance_of_playing_this_round=0)
-    item = main.fetch_fpl_injury_news(fpl)[0]
-    decision = runtime.verify_observations([{
-        "document": {
-            **item, "summary": element["news"],
-            "source_url": "https://fantasy.premierleague.com/api/bootstrap-static/",
-            "source_id": "official.fpl", "source_hint": "official.fpl",
-            "transport": "DIRECT_API", "configured_direct_feed": True,
-            "declared_sport": "football",
-            "metadata": {"structured_official": True, "structured_source": "FPL_BOOTSTRAP",
-                         "competition_id": "competition:premier-league"},
-        },
-        "legacy_story": item["_fpl_pre_built"],
-    }])
+    # Exercise the real authoritative source path rather than the retired consensus decision.
+    from src import official_news
+    at = datetime.fromisoformat(now)
+    row, = official_news.observe(fpl, {}, at)
+    decision = runtime.verify_official_availability(row, now=at)
     assert decision.may_publish
     image = tmp_path / "existing-card.png"
     image.write_bytes(b"existing verified graphic" * 100)
@@ -143,6 +135,8 @@ def publication(monkeypatch, tmp_path):
         "player": "Danny Welbeck", "event": "injury", "stage": 4,
         "sources": ["official.fpl"], "draft_image": str(image),
         "_v2_verified": True, "_v2_decision": decision.to_dict(),
+        "_direct_fpl": True, "created_at": row["source_at"],
+        "fpl_state_key": row["state"], "fpl_update_id": row["id"],
     }
     data = main.load_data()
     yield runtime, decision, item, data
@@ -225,8 +219,8 @@ def test_posting_run_never_consumes_failed_stories(publication, monkeypatch, tmp
     monkeypatch.setattr(main, "X_POST_AUTH_TOKEN", "test-only")
     monkeypatch.setattr(main, "X_POST_CT0_TOKEN", "test-only")
     monkeypatch.setattr(main, "ENABLE_AUTOPOST", True)
-    # This test exercises X delivery mechanics; category eligibility is covered
-    # separately and the fixture intentionally predates the FPL-only policy.
+    # The fixture now carries a real direct FPL decision; keep the delivery
+    # test isolated from the separate category-routing tests.
     monkeypatch.setattr(main, "_live_event_allowed", lambda _item: True)
     rollout = runtime.config.rollout_config
     monkeypatch.setenv(rollout["live_environment_variable"], rollout["live_required_value"])
@@ -247,6 +241,39 @@ def test_posting_run_never_consumes_failed_stories(publication, monkeypatch, tmp
         assert status["posted_count"] == 1
         assert status["published_posts"] == [f"https://x.com/i/web/status/{TWEET_ID}"]
         assert not posting_failed(status)
+
+
+def test_pending_buffer_receipt_reconciles_even_without_new_candidates(publication, monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    runtime, decision, item, data = publication
+    data["buffer_x_pending"] = {"id": "buffer-pending", "item": item}
+    client = Mock()
+    client.verify_account = AsyncMock()
+    client.fetch = AsyncMock(return_value={"id": "buffer-pending"})
+    delivery = SimpleNamespace(tweet_id=TWEET_ID, url=f"https://x.com/i/web/status/{TWEET_ID}")
+    monkeypatch.setenv("X_PUBLISHER", "buffer")
+    monkeypatch.setattr(main, "BufferX", lambda *_: client)
+    monkeypatch.setattr(main, "buffer_x_receipt", lambda _: delivery)
+    monkeypatch.setattr(main, "_VERIFICATION_RUNTIME", None)
+    monkeypatch.setattr(main, "VerificationRuntime", lambda **kwargs: runtime)
+    monkeypatch.setattr(main, "init_club_data", lambda: None)
+    monkeypatch.setattr(main, "fetch_fpl_data", lambda: {})
+    monkeypatch.setattr(main, "load_data", lambda: data)
+    monkeypatch.setattr(main, "scrape", AsyncMock(return_value=[]))
+    monkeypatch.setattr(main, "ENABLE_AUTOPOST", True)
+    monkeypatch.setattr(main, "checkpoint_news_receipt", lambda _: None)
+    rollout = runtime.config.rollout_config
+    monkeypatch.setenv(rollout["live_environment_variable"], rollout["live_required_value"])
+    monkeypatch.setattr(main, "RUN_STATUS_FILE", tmp_path / "run-status.json")
+
+    asyncio.run(main.main())
+
+    client.fetch.assert_awaited_once_with("buffer-pending")
+    main.scrape.assert_not_awaited()
+    assert "buffer_x_pending" not in data
+    assert data["stories"][item["key"]]["x_post_id"] == TWEET_ID
 
 
 def test_diagnostic_excludes_retweets_and_embedded_quotes():

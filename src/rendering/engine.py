@@ -65,6 +65,7 @@ STYLES = {
     EventType.TRANSFER: Style("TRANSFER NEWS", MINT, DEEP_PURPLE),
     EventType.INJURY: Style("INJURY NEWS", CORAL, DEEP_PURPLE, "INJURED"),
     EventType.SUSPENSION: Style("SUSPENSION NEWS", GOLD, DEEP_PURPLE, "SUSPENDED"),
+    EventType.CONTRACT: Style("CONTRACT NEWS", MINT, DEEP_PURPLE),
     EventType.PRESS_CONFERENCE: Style("PRESS CONFERENCE", CYAN, DEEP_PURPLE),
 }
 
@@ -381,7 +382,7 @@ class MasterGraphicRenderer:
 
         if style.stamp:
             stamp_font = font(82, "condensed")
-            stamp = style.stamp
+            stamp = str(facts.get("availability_status") or style.stamp) if facts.get("fpl_status") else style.stamp
             sw = text_width(draw, stamp, stamp_font) + 90
             stamp_box = (x2-sw-18, y1+122, x2-18, y1+258)
             draw.rounded_rectangle(stamp_box, radius=14, fill=(35,0,0,230), outline=style.banner, width=9)
@@ -799,7 +800,7 @@ class MasterGraphicRenderer:
         rows: list[Field] = []
         if event == EventType.INJURY:
             if facts.get("injury_status"):
-                rows.append(Field("INJURY", clean_text(facts.get("injury_status")), "injury"))
+                rows.append(Field("UPDATE" if facts.get("fpl_status") else "INJURY", clean_text(facts.get("injury_status")), "injury"))
             if facts.get("availability_status"):
                 rows.append(Field("STATUS", clean_text(facts.get("availability_status")), "status"))
             if facts.get("return_date"):
@@ -810,7 +811,14 @@ class MasterGraphicRenderer:
                 club = clean_text(facts.get("club_name"))
                 crest = resolve_club_logo(club, provider_id=facts.get("provider_club_id"), fpl_data=self.fpl_data)
                 rows.append(Field("CLUB", club, "club", crest))
+        elif event == EventType.CONTRACT:
+            rows.append(Field("CLUB", clean_text(facts.get("club_name")), "club"))
+            rows.append(Field("STATUS", "CONFIRMED EXTENSION", "status"))
+            if facts.get("contract_length"):
+                rows.append(Field("CONTRACT TERM", clean_text(facts.get("contract_length")), "calendar"))
         elif event == EventType.SUSPENSION:
+            if facts.get("fpl_status"):
+                rows.append(Field("STATUS", clean_text(facts.get("availability_status")), "status"))
             if facts.get("club_name"):
                 club = clean_text(facts.get("club_name"))
                 crest = resolve_club_logo(club, provider_id=facts.get("provider_club_id"), fpl_data=self.fpl_data)
@@ -820,7 +828,7 @@ class MasterGraphicRenderer:
             if facts.get("matches_to_miss"):
                 rows.append(Field("MATCHES TO MISS", clean_text(facts.get("matches_to_miss")), "calendar"))
             if facts.get("suspension_status"):
-                rows.append(Field("REASON", clean_text(facts.get("suspension_status")), "reason"))
+                rows.append(Field("UPDATE" if facts.get("fpl_status") else "REASON", clean_text(facts.get("suspension_status")), "reason"))
             if facts.get("return_date"):
                 rows.append(Field("RETURN DATE", clean_text(facts.get("return_date")), "clock"))
         return rows
@@ -848,6 +856,7 @@ class MasterGraphicRenderer:
     def _heading_icon(event: EventType) -> str:
         return {
             EventType.TRANSFER: "transfer",
+            EventType.CONTRACT: "calendar",
             EventType.INJURY: "injury",
             EventType.SUSPENSION: "warning",
             EventType.PRESS_CONFERENCE: "press",
