@@ -96,23 +96,20 @@ def price(board,now,root,media=official_media):
     return [p],compose(fact,"Check your budget before moving early; don't let £0.1m force a bad transfer.",["#FPL","#PriceChanges","#PremierLeague"])
 
 
-STATUS={"a":"Available","d":"Doubt","i":"Injured","s":"Suspended","u":"Unavailable","n":"Not in squad"}
+STATUS={"a":"Available","d":"Doubt","i":"Injured","s":"Suspended","u":"Unavailable","n":"Not in squad","report":"Manager report"}
 
 
 def press(board,now,root):
     # One 20-club overview, additional pages for full fresh official notes if necessary.
-    clubs=board["clubs"];deadline=stamp(board["deadline"]).astimezone(ET)
-    im=Image.new("RGB",(1920,1260),"#201239");d=header(im,"PRE-DEADLINE TEAM NEWS",f"GW{board['gw']}  •  FPL deadline {deadline:%d %b %I:%M %p ET}")
-    for i,c in enumerate(clubs):
-        x=24+(i//10)*950;y=160+(i%10)*99
-        d.rounded_rectangle((x,y,x+922,y+91),radius=10,fill="#382457",outline="#a76af3",width=2)
-        fit(d,(x+15,y+5),c["club"],890,32,True,WHITE)
-        text=", ".join(f"{r['name']} ({STATUS[r['status']]})" for r in c["updates"][:1]) or "No fresh official update reported"
-        if len(c["updates"])>1:text+=f" +{len(c['updates'])-1} more"
-        fit(d,(x+15,y+48),text,890,25,False,MUTED)
-    footer(im,"Official FPL API • No manager quotes or conference completion claims • Check final team news")
-    p=root/"deadline-overview.png";im.save(p,optimize=True);pages=[p]
+    clubs=board["clubs"]
+    from src.rendering.press_conference import render_overview
+    p=root/"deadline-overview.png"
+    render_overview(board,now,p,LOGO)
+    pages=[p]
     notes=[(c["club"],r) for c in clubs for r in c["updates"]]
+    reports=board.get("manager_reports",{})
+    for club,report in reports.items():
+        notes.append((club,{"name":club,"status":"report","note":report["note"]+" • "+report["source"]+" • "+report["date"],"chance":None}))
     if notes:
         per=max(12,ceil(len(notes)/3))
         if per>36:raise ValueError("Too many team-news rows for readable attachments")
@@ -121,7 +118,7 @@ def press(board,now,root):
             probe=ImageDraw.Draw(Image.new("RGB",(1,1)))
             lines=[wrap(probe,r["note"],1360,27) for _,r in group]
             heights=[max(110,70+32*len(n)) for n in lines]
-            img=Image.new("RGB",(1440,215+sum(heights)),NAVY);dr=header(img,f"GW{board['gw']} • OFFICIAL PLAYER NOTES","Fresh official FPL reports • not manager quotes")
+            img=Image.new("RGB",(1440,215+sum(heights)),NAVY);dr=header(img,f"GW{board['gw']} • DEADLINE REPORT DETAILS","Official FPL notes + source-labelled manager summaries")
             y=150
             for (club,r),ls,rh in zip(group,lines,heights):
                 dr.rounded_rectangle((18,y,1422,y+rh-6),radius=9,fill="#20334d")
@@ -129,9 +126,11 @@ def press(board,now,root):
                 fit(dr,(35,y+7),f"{r['name']} • {club} • {STATUS[r['status']]}"+chance,1370,30,True,WHITE)
                 for j,line in enumerate(ls):dr.text((35,y+50+j*32),line,font=font(27),fill=MUTED)
                 y+=rh
-            footer(img,"Official FPL API • Notes updated in the past 24 hours")
+            footer(img,"Official FPL player notes ≤24h • Manager summaries source-labelled")
             p=root/f"deadline-notes-{start}.png";img.save(p,optimize=True);pages.append(p)
-    fact=f"GW{board['gw']} deadline check: {len(notes)} fresh FPL player notes across {sum(bool(c['updates']) for c in clubs)}/{len(clubs)} clubs."
+    fact=f"GW{board['gw']} deadline check: {len(notes)-len(reports)} fresh FPL notes, {len(reports)}/{len(clubs)} clubs with press reports." if reports else f"GW{board['gw']} deadline check: {len(notes)} fresh FPL player notes across {sum(bool(c['updates']) for c in clubs)}/{len(clubs)} clubs."
+    if reports:
+        fact+=" Sources: "+next(iter(reports.values()))["url"]
     return pages,compose(fact,"Review flagged starters and bench cover before locking transfers or captaincy.",["#FPL",f"#GW{board['gw']}","#TeamNews"])
 
 

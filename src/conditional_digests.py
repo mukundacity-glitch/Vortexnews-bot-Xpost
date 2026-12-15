@@ -148,15 +148,18 @@ def new_price(board,state):
 
 
 def press_target(deadline):
-    """Start 20 minutes before the requested latest cutoff; early locks move to prior evening."""
+    """Use the real FPL lock minus 150m; preserve the evening availability gap."""
     cutoff=deadline.astimezone(ET)-timedelta(minutes=150)
     if cutoff.hour<7 or (cutoff.hour==7 and cutoff.minute<20):
         end=(cutoff-timedelta(days=1)).replace(hour=19,minute=59,second=59,microsecond=0)
-        return end-timedelta(minutes=39),end
+        return end.replace(hour=18,minute=30,second=0),end
     if cutoff.hour>=20:
         end=cutoff.replace(hour=19,minute=59,second=59,microsecond=0)
-        return end-timedelta(minutes=39),end
-    return cutoff-timedelta(minutes=20),cutoff
+        return end.replace(hour=18,minute=30,second=0),end
+    start=cutoff-timedelta(minutes=20)
+    if cutoff.hour>=19:
+        start=min(start,cutoff.replace(hour=18,minute=30,second=0,microsecond=0))
+    return start,cutoff
 
 
 def press_board(boot,fixtures,now,deadline):
@@ -176,7 +179,7 @@ def press_board(boot,fixtures,now,deadline):
     return {"gw":gw,"deadline":deadline.isoformat(),"clubs":rows}
 
 
-def make_plans(boot,fixtures,state,legacy,now,fetch=fm.fetch_confirmed):
+def make_plans(boot,fixtures,state,legacy,now,fetch=fm.fetch_confirmed,press_fetch=None):
     day=local_day(now); plans={}
     transfer=transfer_rows(boot,state,legacy,now,fetch)
     # Fixed morning target; late runs recover still-fresh deals collected by 07:00.
@@ -194,6 +197,8 @@ def make_plans(boot,fixtures,state,legacy,now,fetch=fm.fetch_confirmed):
         if start-GAP<=now<=end and not sent(state,key):
             try:
                 board=press_board(boot,fixtures,now,deadline)
+                if press_fetch is not None:
+                    board["manager_reports"]=press_fetch(board,now)
                 expires=min([end]+[stamp(r["source_at"])+AGE for c in board["clubs"] for r in c["updates"]])
                 plans["press"]={"key":key,"start":start.isoformat(),"end":end.isoformat(),"expires":expires.isoformat(),"data":board}
             except (KeyError,TypeError,ValueError,AttributeError) as exc:
@@ -220,11 +225,23 @@ def reserved(now,state,kind=None):
     # Protect the intended slot, not an entire day of routine publishing when
     # a source or individual digest remains blocked. Delayed plans still get
     # first consideration at each tick, until their freshness window closes.
-    return window(now) and any(valid(plan,now,state,GAP) and now<stamp(plan["start"])+timedelta(minutes=60)
+    return window(now) and any(valid(plan,now,state,GAP)
+                              and (name=="press" or now<stamp(plan["start"])+timedelta(minutes=60))
                               for name,plan in state.get("_plans",{}).get("items",{}).items() if kind is None or name==kind)
 
 
 def guard(now,state,plan):
+    # Give a late pre-deadline report priority over late routine/transfer
+    # digests, without weakening any account-level safety limit.
+    if not plan["key"].startswith("press:"):
+        from src.routine_policy import availability_hold
+        if availability_hold(now):
+            return False
+        press=state.get("_plans",{}).get("items",{}).get("press")
+        if press and valid(press,now,state,GAP):
+            start,end=stamp(press["start"]),stamp(press["end"])
+            if now+GAP >= min(end,start+timedelta(minutes=30)):
+                return False
     pending,times=account_receipts(LEDGER)
     return window(now) and valid(plan,now,state) and not pending and not cap_reached(now,times) and not hold(now,times)
 
@@ -295,7 +312,8 @@ async def run():
         print(f"::warning::Official FPL snapshot unavailable ({type(exc).__name__}); independent FotMob transfers still eligible")
         boot,fixtures=None,None
     p=Path("data/posted_news.json");legacy=json.loads(p.read_text()) if p.exists() else {}
-    now=clock();plans=make_plans(boot,fixtures,state,legacy,now)
+    from src.press_editorial_state import load as load_press
+    now=clock();plans=make_plans(boot,fixtures,state,legacy,now,press_fetch=load_press)
     checkpoint(state)
     if not enabled:return
     for kind in ("press","transfer","price"):
