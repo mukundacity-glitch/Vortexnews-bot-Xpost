@@ -61,33 +61,47 @@ def observe(payload, ledger, now):
             chance = None
         event = ("suspension" if status == "s" else
                  "injury" if status == "i" or (status in {"d","u","n"} and
-                 (old_event == "injury" or any(c in news.casefold() for c in MEDICAL))) else
+                 ((old_event == "injury" and old.get("status") != "a") or any(c in news.casefold() for c in MEDICAL))) else
                  old_event if status == "a" and old_event in {"injury","suspension"} else None)
         # The complete official note and structured availability are the state.
         # A timestamp-only, case-only or punctuation-only edit is not a new update.
         # An available player has no injury forecast; do not reuse stale injury text.
-        state = digest(identity, event, status, chance if status != "a" else None,
-                       norm(news) if status != "a" else "")
-        changed = state != old.get("state")
+        content = digest(identity, event, status, chance if status != "a" else None,
+                         norm(news) if status != "a" else "")
+        changed = content != old.get("content", old.get("state"))
         source_at = el.get("news_added")
         if status == "a":
             if changed and old.get("status") in {"i","d","u","n","s"} and old_event and fresh(old.get("seen_at"), now):
-                source_at = now.isoformat()  # bounded by a prior observation within 24h
+                source_at = now.isoformat()
             elif not changed:
                 source_at = old.get("source_at")
             else:
-                # First observation of availability is not a recovery announcement.
                 source_at = None
             news = "Official FPL status changed to available."
         elif not changed:
-            # Refreshing news_added on unchanged official content cannot reset age.
-            source_at = old.get("source_at")
-        previous[identity] = {"state":state,"status":status,"event":event,
-                              "seen_at":now.isoformat(),"source_at":source_at}
+            source_at = old.get("source_at") or source_at
+        elif not fresh(source_at, now) and old and fresh(old.get("seen_at"), now) and (
+                old.get("status") != status or old.get("chance") != chance):
+            # An observed structured transition can be fresh while its old note
+            # is not. Never quote that old note as new injury news.
+            source_at = now.isoformat()
+            label = {"i":"injured","s":"suspended","d":"doubtful","u":"unavailable","n":"not in squad"}[status]
+            news = f"Official FPL status: {label}." + (f" Chance of playing: {chance}%." if chance is not None else "")
+        if changed:
+            # Distinguish a genuine later recurrence from the same unchanged
+            # record being polled repeatedly. Initial IDs preserve old receipts.
+            state = digest(content, old["state"], source_at) if old.get("state") else content
+            legacy = update_id(el)
+            tid = legacy if not old and legacy and status != "a" else "fpl_" + state
+        else:
+            state = old["state"]
+            tid = old.get("id") or update_id(el) or "fpl_" + state
+            news = old.get("published_note", news)
+        previous[identity] = {"state":state,"content":content,"id":tid,"status":status,
+                              "chance":chance,"event":event,"seen_at":now.isoformat(),
+                              "source_at":source_at,"published_note":news}
         if not event or not news or not fresh(source_at, now):
             continue
-        legacy = update_id(el)
-        tid = legacy if legacy and status != "a" else "fpl_" + state
         output.append({"id":tid,"state":state,"player_id":pid,"code":el.get("code"),
                        "player":name,"club":team.get("name"),"team_code":team.get("code"),
                        "status":status,"event":event,"chance":chance,"news":news,

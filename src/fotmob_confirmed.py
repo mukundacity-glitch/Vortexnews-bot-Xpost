@@ -136,6 +136,8 @@ def parse_confirmed(html: str, now: datetime) -> list[ConfirmedMove]:
         if kind not in {"on_loan", "contract"} and not extension:
             continue
         player, origin, dest = (row.get(k) for k in ("playerId", "fromClubId", "toClubId"))
+        if extension and origin is None:
+            origin = dest
         if (any(type(n) is not int or n <= 0 for n in (player, origin, dest))
                 or (origin != dest if extension else origin == dest) or not ({origin, dest} & clubs)):
             continue
@@ -148,6 +150,8 @@ def parse_confirmed(html: str, now: datetime) -> list[ConfirmedMove]:
         name = _text(row.get("name"), 65)
         source = _text(row.get("fromClubFullName"), 65)
         target = _text(row.get("toClubFullName"), 65)
+        if extension and not source and origin == dest:
+            source = target
         if not name or not source or not target or (source.casefold() == target.casefold() and not extension):
             continue
         loan = kind == "on_loan"
@@ -173,7 +177,7 @@ def parse_confirmed(html: str, now: datetime) -> list[ConfirmedMove]:
         ident = "fotmob47-" + sha256(f"{effective}|{player}|{origin}|{dest}|{loan}".encode()).hexdigest()[:28]
         deal = "Contract extension" if extension else "Loan" if loan else "Free transfer" if free else "Permanent transfer"
         if extension:
-            ident = "fotmob47-extension-" + sha256(f"{player}|{dest}|{effective}|{term}".encode()).hexdigest()[:24]
+            ident = "fotmob47-extension-" + sha256(f"{player}|{dest}|{effective}".encode()).hexdigest()[:24]
             fee = None
         moves.setdefault(ident, ConfirmedMove(ident, name, source, target, deal, date, fee, term))
     return sorted(moves.values(), key=lambda move: (move.published, move.key), reverse=True)

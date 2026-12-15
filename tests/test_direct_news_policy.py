@@ -97,3 +97,29 @@ def test_direct_runtime_never_calls_consensus(monkeypatch,tmp_path):
         assert rt.decision_integrity_ok(decision)
     finally:
         rt.close()
+
+
+def test_later_genuine_recovery_is_distinct_but_repeated_poll_is_not():
+    data = {}
+    injured, = n.observe(payload(NOW),data,NOW)
+    at = NOW+timedelta(hours=1)
+    available, = n.observe(payload(at,"a","",None,False),data,at)
+    data["published_availability_states"]={injured["state"]:"123",available["state"]:"124"}
+    at += timedelta(hours=1)
+    again, = n.observe(payload(at),data,at)
+    assert again["state"] != injured["state"] and again["id"] != injured["id"]
+    at += timedelta(hours=1)
+    available_again, = n.observe(payload(at,"a","",None,False),data,at)
+    assert available_again["state"] != available["state"]
+    at += timedelta(minutes=20)
+    same, = n.observe(payload(at,"a","",None,False),data,at)
+    assert same["state"] == available_again["state"]
+
+def test_stale_note_not_quoted_on_fresh_structured_transition():
+    data = {}
+    n.observe(payload(NOW),data,NOW)
+    at=NOW+timedelta(hours=1)
+    p=payload(NOW-timedelta(days=3),"d","Old injury note",75)
+    updated,=n.observe(p,data,at)
+    assert updated["source_at"]==at.isoformat()
+    assert "Old injury note" not in updated["news"] and "75%" in updated["news"]

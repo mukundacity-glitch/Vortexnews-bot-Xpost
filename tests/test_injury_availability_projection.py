@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 import main
 
 
@@ -8,7 +10,7 @@ def _fpl(status, chance, news):
         "teams": [{"id": 1, "name": "Arsenal", "short_name": "ARS"}],
         "elements": [{
             "id": 10, "code": 123, "first_name": "Dynamic", "second_name": "Player",
-            "team": 1, "status": status, "news": news, "news_added": "",
+            "team": 1, "status": status, "news": news, "news_added": datetime.now(timezone.utc).isoformat(),
             "chance_of_playing_this_round": chance,
         }],
     }
@@ -24,6 +26,7 @@ def test_fpl_injury_projects_out():
     assert item["_fpl_pre_built"]["availability_status"] == "OUT"
 
 
-def test_fpl_returning_cue_projects_returning():
+def test_fpl_returning_note_retains_structured_doubtful_status():
     item = main.fetch_fpl_injury_news(_fpl("d", 75, "Back in training following recovery"))[0]
-    assert item["_fpl_pre_built"]["availability_status"] == "RETURNING"
+    assert item["_fpl_pre_built"]["availability_status"] == "DOUBTFUL"
+    assert "Back in training" in item["_fpl_pre_built"]["diagnosis"]

@@ -1781,6 +1781,12 @@ def _save_confirmed_buffer_post(item, data, delivery):
 
 async def _submit_buffer_x(client, caption, image, item, data):
     asset = await client.upload_media(image, media_type="image/png")
+    if item.get("_direct_fpl") and not official_news.fresh(item.get("created_at"), datetime.now(timezone.utc)):
+        print("  POST BLOCKED (official update expired before Buffer submission)")
+        return False
+    if item.get("_fotmob_confirmed") and _fotmob_move(item) is None:
+        print("  POST BLOCKED (confirmed move expired before Buffer submission)")
+        return False
     pending = {"item": dict(item), "canary": os.getenv("BUFFER_X_MODE") == "canary"}
     data["buffer_x_pending"] = pending
     save_data(data)
@@ -2030,6 +2036,10 @@ async def post_item(post_client, item, data):
     receipt = None
     try:
         media_id = await post_client.upload_media(image_path, media_type="image/png")
+        if item.get("_direct_fpl") and not official_news.fresh(item.get("created_at"), datetime.now(timezone.utc)):
+            return False
+        if transfer is not None and not transfer.is_fresh(datetime.now(timezone.utc)):
+            return False
         receipt = await create_tweet_confirmed(
             post_client, text=caption, media_ids=[media_id],
         )
@@ -2139,11 +2149,6 @@ def fetch_fpl_injury_news(fpl_data, ledger=None) -> list:
         status, chance, news_text = row["status"], row["chance"], row["news"]
         event = row["event"]
         display = {"i":"OUT","s":"SUSPENDED","d":"DOUBTFUL","u":"OUT","n":"OUT","a":"AVAILABLE"}[status]
-        # Compatibility for the legacy projection only; the direct decision and
-        # publication use the authoritative structured flag and the exact note.
-        hint = display
-        if status == "d" and any(x in news_text.casefold() for x in ("back in training","returned to training")):
-            hint = "RETURNING"
         text = f"{player}: {news_text}"
         out.append({"id":row["id"],"text":text,"media_url":None,
                     "created_at":row["source_at"],"username":"officialfpl",
@@ -2155,7 +2160,7 @@ def fetch_fpl_injury_news(fpl_data, ledger=None) -> list:
                         "fee":None,"contract":None,"is_free":False,"collapsed":False,"historical":False,
                         "headline":text,"body":news_text,"raw_text":text,"from_video":False,
                         "has_written_claim":True,"chance_of_playing":chance,
-                        "availability_status":hint,"sources":["official.fpl"]}})
+                        "availability_status":display,"sources":["official.fpl"]}})
     print(f"  [FPL-INJURY] {len(out)} fresh official availability item(s).")
     return out
 
@@ -2403,7 +2408,6 @@ async def scrape(data, fpl=None, verification_runtime=None):
     print(f"  [FPL-READ] {len(items)} official FPL API news item(s).")
 
     groups = {}
-    max_age_hours = 24
     outcomes = Counter()
     decisions = Counter()
     failed_gates = Counter()
@@ -2435,18 +2439,7 @@ async def scrape(data, fpl=None, verification_runtime=None):
         story["created_at"] = source_item.get("created_at")
         story["source_url"] = source_item["source_url"]
 
-        observation = {
-            "document": _v2_document_item(source_item),
-            "legacy_story": dict(story),
-        }
-        key = _v2_group_key(story, item_id)
-        group = groups.setdefault(key, {
-            "observations": [],
-            "representative": story,
-            "legacy_sources": [],
-        })
-        group["observations"].append(observation)
-        group["legacy_sources"].append("official.fpl")
+        groups[item_id] = {"representative": story}
 
     ready = []
     pending_v2 = data.setdefault("pending_v2", {})

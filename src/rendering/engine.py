@@ -382,7 +382,7 @@ class MasterGraphicRenderer:
 
         if style.stamp:
             stamp_font = font(82, "condensed")
-            stamp = style.stamp
+            stamp = str(facts.get("availability_status") or style.stamp) if facts.get("fpl_status") else style.stamp
             sw = text_width(draw, stamp, stamp_font) + 90
             stamp_box = (x2-sw-18, y1+122, x2-18, y1+258)
             draw.rounded_rectangle(stamp_box, radius=14, fill=(35,0,0,230), outline=style.banner, width=9)
@@ -800,7 +800,7 @@ class MasterGraphicRenderer:
         rows: list[Field] = []
         if event == EventType.INJURY:
             if facts.get("injury_status"):
-                rows.append(Field("INJURY", clean_text(facts.get("injury_status")), "injury"))
+                rows.append(Field("UPDATE" if facts.get("fpl_status") else "INJURY", clean_text(facts.get("injury_status")), "injury"))
             if facts.get("availability_status"):
                 rows.append(Field("STATUS", clean_text(facts.get("availability_status")), "status"))
             if facts.get("return_date"):
@@ -828,7 +828,7 @@ class MasterGraphicRenderer:
             if facts.get("matches_to_miss"):
                 rows.append(Field("MATCHES TO MISS", clean_text(facts.get("matches_to_miss")), "calendar"))
             if facts.get("suspension_status"):
-                rows.append(Field("REASON", clean_text(facts.get("suspension_status")), "reason"))
+                rows.append(Field("UPDATE" if facts.get("fpl_status") else "REASON", clean_text(facts.get("suspension_status")), "reason"))
             if facts.get("return_date"):
                 rows.append(Field("RETURN DATE", clean_text(facts.get("return_date")), "clock"))
         return rows
