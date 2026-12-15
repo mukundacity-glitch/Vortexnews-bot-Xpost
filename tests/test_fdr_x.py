@@ -30,14 +30,39 @@ def test_schedule(stamp, board):
     result = f.due_slot(dt(stamp))
     assert (result[1] if result else None) == board
 
-def test_daily_market_caption_changes_and_preserves_facts():
-    source = "GW16 Market Edge: MCI lead with 2.35 projected goals. ARS top clean-sheet odds (51%)."
-    summary = {"market_board_covered": 9, "market_board_scheduled": 10}
-    a = f.make_caption("05", source, [16], dt("2026-12-16T12:00:00+00:00"), summary)
-    b = f.make_caption("05", source, [16], dt("2026-12-17T12:00:00+00:00"), summary)
-    assert a != b
-    assert "MCI: 2.35 projected goals" in a and "ARS: 51%" in a and "9/10" in a
-    assert a.count("#") == 3 and len(a) <= 280
+from src import fdr_editorial as editorial
+
+def source_payload(now="2026-12-16T06:00:00+00:00"):
+    teams = [{"id": i, "short_name": c} for i,c in enumerate(
+        ["ARS","AVL","BOU","BRE","BHA","BUR","CHE","CRY","EVE","FUL","HUL","LEE","LIV","MCI","MUN","NEW","NFO","SUN","TOT","WHU"],1)]
+    events = [{"id":16,"deadline_time":"2026-12-20T12:00:00+00:00"}]
+    rows = [{"team_id":1,"gameweek":16,"fixture_id":i,"kickoff":f"2026-12-{day}T15:00:00+00:00",
+             "overall_fdr":2.15,"projected_goals":1.85,"cs_probability":0.36}
+            for i,day in enumerate([18,20,23],1)]
+    payload = {"execution_mode":"live","preview_gw":16,"generated_at_utc":now,"teams":teams,
+               "events":events,"gameweeks":list(range(1,39)),"rows":rows}
+    market = {"gameweek":16,"covered":1,"matches":[{"estimate":{},"quote_as_of":now}],
+              "rows":[{"team_id":1,"goals":2.35,"cs":0.51,"fixtures":1}]}
+    return payload,market
+
+@pytest.mark.parametrize("board,weeks",[("03",[16]),("04",list(range(16,22))),("05",[16])])
+def test_exact_data_caption(board,weeks):
+    payload,market = source_payload()
+    for hour in range(6,24):
+        caption = editorial.render(board,payload,market,weeks,dt(f"2026-12-16T{hour:02}:00:00+00:00"))
+        assert 276 <= len(caption) <= 279 and caption.isascii()
+        assert caption.count("#") == 3 and "#FPL #GW16 " in caption
+        assert "ARS" in caption
+        assert {"03":"48.0h","04":"2.15","05":"2.35"}[board] in caption
+
+def test_recovery_survives_missed_ticks_and_news_gap():
+    now = dt("2026-12-16T20:00:00+00:00")
+    assert f.recovery_slots(now,{})[0] == [("2026-12-16:05","05")]
+    assert f.recovery_slots(dt("2026-12-17T13:00:00+00:00"),{}) == (
+        [("2026-12-17:05","05")],[("2026-12-16:05","05")])
+    news = {"stories":{"x":{"x_post_id":"123","last_updated":"2026-12-16T19:45:00+00:00"}}}
+    assert f.recent_publication(now,{},news)
+    assert not f.recent_publication(dt("2026-12-16T20:16:00+00:00"),{},news)
 
 def make_archive(path, *, stale=False, corrupt=False, covered=9):
     now = "2026-12-15T12:00:00+00:00" if stale else "2026-12-16T06:00:00+00:00"
@@ -48,6 +73,11 @@ def make_archive(path, *, stale=False, corrupt=False, covered=9):
              stem+"-caption.txt": b"GW16 Market Edge: MCI top the market: 2.30 projected goals and 55% clean-sheet odds.",
              "image_manifest.json": json.dumps([{"file": stem+".png", "view": "market-only", "width": 2160, "height": 3840,
                                                 "weeks": [16], "team_ids": list(range(1,21))}]).encode()}
+    payload, market = source_payload(now)
+    market["covered"] = covered
+    market["matches"] = [{"estimate":{}, "quote_as_of":now} for _ in range(covered)]
+    files["forecasts.json"] = json.dumps(payload).encode()
+    files["market_intelligence.json"] = json.dumps(market).encode()
     manifest = {"as_of_utc": now, "season": "2026-27",
                 "sha256": {k: hashlib.sha256(v).hexdigest() for k,v in files.items()}}
     if corrupt:
@@ -64,7 +94,7 @@ def test_verified_archive_and_reject_bad_sources(tmp_path):
     now = dt("2026-12-16T12:00:00+00:00")
     path = tmp_path / "source.zip"
     _, caption = f.prepare(make_archive(path), "05", now)
-    assert "2.30 projected goals" in caption and "55%" in caption
+    assert "2.35 projected goals" in caption and "51%" in caption and 276 <= len(caption) <= 279
     for kwargs in ({"stale":True}, {"corrupt":True}, {"covered":0}):
         with pytest.raises(ValueError):
             f.prepare(make_archive(path, **kwargs), "05", now)

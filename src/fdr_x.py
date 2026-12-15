@@ -20,6 +20,7 @@ import requests
 from PIL import Image
 
 from src.buffer_x import BufferError, BufferRejected, BufferX, CHANNEL, receipt
+from src.fdr_editorial import render as render_caption, current_gw
 
 ET = ZoneInfo("America/New_York")
 SOURCE = "mukundacity-glitch/FPL-VORTEX-YOUTUBE-POST"
@@ -27,32 +28,8 @@ API = "https://api.github.com/repos/" + SOURCE
 BOARDS = {"03": "03-all-competitions", "04": "04-pl-six-gw", "05": "05-market-intelligence"}
 LEDGER = Path("data/fdr_x_receipts.json")
 MAX_ZIP = 180_000_000
-TAGS = {
-    "03": "#FPL #FantasyPremierLeague #FPLTips",
-    "04": "#FPL #FantasyPremierLeague #FPLTransfers",
-    "05": "#FPL #FantasyPremierLeague #FPLCaptaincy",
-}
-TIPS = {
-    "03": (
-        "I'd check the recovery gaps before buying a player with a great league fixture.",
-        "I'm looking for secure minutes, not just green fixtures. Check cup and European commitments.",
-        "I'd keep a playable bench where the calendar looks congested.",
-    ),
-    "04": (
-        "I'd prioritise secure minutes and a strong six-GW run over last week's points.",
-        "I'm targeting repeatable returns, not one tempting fixture. Plan transfers in blocks.",
-        "I'd use this to time transfers and avoid spending hits on short-term punts.",
-    ),
-    "05": (
-        "I'd use the odds to shortlist captains and defenders, then check minutes.",
-        "I'm looking for attacking upside and clean-sheet potential, not chasing last week's points.",
-        "I'd compare the market with expected minutes before committing a transfer.",
-        "Use these probabilities as a shortlist, not a promise of points.",
-        "I'd weigh captaincy upside against minutes and team news before locking my XI.",
-        "I'd look for a route to points at both ends of the pitch before taking a hit.",
-        "For me, the edge is combining fixture odds with secure starts.",
-    ),
-}
+START_DATE = datetime(2026, 12, 16).date()
+MIN_GAP = timedelta(minutes=30)
 
 
 def due_slot(now):
@@ -66,6 +43,47 @@ def due_slot(now):
     elif 900 <= minute < 1020:
         board = {0: "03", 1: "04"}.get(local.weekday())
     return (f"{local.date().isoformat()}:{board}", board) if board else None
+
+
+def scheduled_slots(now, start=START_DATE):
+    """Reconstruct every slot from activation; missed Actions ticks cannot erase work."""
+    local = now.astimezone(ET)
+    day = start
+    while day <= local.date():
+        for board, hour in (("05", 7), ("03", 15), ("04", 15)):
+            if board == "03" and day.weekday() != 0:
+                continue
+            if board == "04" and day.weekday() != 1:
+                continue
+            due = datetime.combine(day, datetime.min.time(), ET).replace(hour=hour)
+            if due <= local:
+                yield f"{day.isoformat()}:{board}", board, due
+        day += timedelta(days=1)
+
+
+def recovery_slots(now, state, start=START_DATE):
+    """Retain weekly obligations through the next weekly slot; daily through next morning.
+    Older slots are explicitly reported, not replayed using a misleading current graphic.
+    """
+    ready, expired = [], []
+    for key, board, due in scheduled_slots(now, start):
+        row = state.get(key)
+        if row and row["status"] != "retry":
+            continue
+        next_due = due + timedelta(days=1 if board == "05" else 7)
+        if now >= next_due:
+            expired.append((key, board))
+        elif not row or _time(row["retry_at"]) <= now:
+            ready.append((key, board))
+    return ready, expired
+
+
+def recent_publication(now, state, news):
+    stamps = [_time(r["sent_at"]) for r in state.values()
+              if r.get("status") == "sent" and r.get("sent_at")]
+    stamps.extend(_time(r["last_updated"]) for r in news.get("stories", {}).values()
+                  if r.get("x_post_id") and r.get("last_updated"))
+    return bool(stamps and now - max(stamps) < MIN_GAP)
 
 
 def _time(value):
@@ -139,37 +157,6 @@ def download_latest(token, destination):
         return rid, a["id"]
 
 
-def make_caption(board, source, weeks, now, summary):
-    """Keep verified facts from the exact graphic generation; vary editorial advice."""
-    local = now.astimezone(ET)
-    prefix = local.strftime("%b %d").replace(" 0", " ") + " | "
-    if weeks and all(type(w) is int and 1 <= w <= 38 for w in weeks):
-        prefix += f"GW{min(weeks)}" + (f"-{max(weeks)}" if min(weeks) != max(weeks) else "") + " "
-    hook = {"03": "My rotation check.", "04": "My six-GW transfer plan.", "05": "My morning market check."}[board]
-    fact = ""
-    if board == "04":
-        match = re.search(r"\b([A-Z]{2,4}) leads the displayed future fixtures at (\d{1,2}\.\d{2}) average FDR \((\d{1,2}) matches\)\.", source)
-        if match:
-            fact = f"{match[1]} lead on average FDR ({match[2]} across {match[3]} matches)."
-    elif board == "05":
-        match = re.search(r"\b([A-Z]{2,4}) top the market: (\d{1,2}\.\d{2}) projected goals and (\d{1,3}%) clean-sheet odds\.", source)
-        separate = re.search(r"\b([A-Z]{2,4}) lead with (\d{1,2}\.\d{2}) projected goals\. ([A-Z]{2,4}) top clean-sheet odds \((\d{1,3}%)\)\.", source)
-        if match:
-            fact = f"{match[1]}: {match[2]} projected goals, {match[3]} clean-sheet odds."
-        elif separate:
-            fact = f"{separate[1]}: {separate[2]} projected goals; {separate[3]}: {separate[4]} clean-sheet odds."
-        fact = " ".join(filter(None, (fact, f"Market coverage {summary['market_board_covered']}/{summary['market_board_scheduled']} fixtures.")))
-    tips = TIPS[board]
-    short = {"03": "Check recovery gaps and minutes before transfers.",
-             "04": "Target sustained returns, not one green fixture.",
-             "05": "Shortlist captains and defenders; check minutes."}[board]
-    for advice in (tips[local.toordinal() % len(tips)], short):
-        text = " ".join(filter(None, (prefix + hook, fact, advice, TAGS[board])))
-        if len(text) <= 280 and len(text.encode("utf-16-le")) // 2 <= 280:
-            return text
-    raise ValueError("Caption exceeds X limit")
-
-
 def prepare(archive, board, now):
     stem = BOARDS[board]
     with zipfile.ZipFile(archive) as z:
@@ -216,8 +203,10 @@ def prepare(archive, board, now):
                     or min(image.size) < 1080 or max(image.size) > 7680):
                 raise ValueError("Invalid FDR board dimensions or format")
             image.verify()
-        caption = checked(stem + "-caption.txt", 4096).decode("utf-8")
-        return raw, make_caption(board, caption, row.get("weeks", []), now, summary)
+        checked(stem + "-caption.txt", 4096)
+        payload = json.loads(checked("forecasts.json", 60_000_000))
+        market = json.loads(checked("market_intelligence.json", 5_000_000)) if board == "05" else None
+        return raw, render_caption(board, payload, market, row.get("weeks", []), now)
 
 
 def load_state():
@@ -225,7 +214,7 @@ def load_state():
         return {}
     state = json.loads(LEDGER.read_text(encoding="utf-8"))
     if not isinstance(state, dict) or any(not isinstance(r, dict) or r.get("status") not in
-            {"reserved", "awaiting", "sent", "rejected"} for r in state.values()):
+            {"reserved", "awaiting", "sent", "rejected", "retry", "missed"} for r in state.values()):
         raise ValueError("Invalid FDR receipt ledger")
     return state
 
@@ -261,26 +250,28 @@ async def reconcile(client, row, state, post=None, save=checkpoint):
     if link is None:
         print("FDR submission awaiting a verified X permalink; no replay.")
         return False
-    row.update(status="sent", x_url=link.url)
+    row.update(status="sent", x_url=link.url, sent_at=datetime.now(timezone.utc).isoformat())
     save(state)
     print("Confirmed FDR X post:", link.url)
     return True
 
 
 async def publish(client, key, board, raw, caption, run_id, artifact_id, state, save=checkpoint):
-    if key in state:
+    if key in state and state[key]["status"] != "retry":
         return
+    attempts = state.get(key, {}).get("attempts", 0) + 1
     with tempfile.TemporaryDirectory() as temp:
         path = Path(temp) / "board.png"
         path.write_bytes(raw)
         asset = await client.upload_media(path)
         row = state[key] = {"status": "reserved", "board": board, "source_run": run_id,
-                            "artifact_id": artifact_id, "graphic_sha256": _sha(raw)}
+                            "artifact_id": artifact_id, "graphic_sha256": _sha(raw), "attempts": attempts}
         save(state)
         try:
             post = await client.submit(caption, asset)
         except BufferRejected:
-            row["status"] = "rejected"
+            row.update(status="retry" if attempts < 3 else "rejected",
+                       retry_at=(datetime.now(timezone.utc) + timedelta(minutes=30)).isoformat())
             save(state)
             raise
         row.update(status="awaiting", buffer_id=post["id"])
@@ -308,11 +299,22 @@ async def main(preview=False):
         await client.verify_account()
         await reconcile(client, pending[0], state)
         return
-    slot = due_slot(now)
-    if not slot or slot[0] in state:
+    ready, expired = recovery_slots(now, state)
+    if expired:
+        for key, board in expired:
+            state[key] = {"board": board, "status": "missed", "reason": "next edition due; no stale replay"}
+            print(f"::error::FDR slot {key} missed before its next scheduled edition; inspect source/publishing health")
+        checkpoint(state)
+    if not ready:
+        if expired:
+            raise ValueError("Expired FDR slots recorded; review the receipt ledger")
         print("No new FDR slot due.")
         return
-    key, board = slot
+    news = json.loads(Path("data/posted_news.json").read_text(encoding="utf-8"))
+    if news.get("buffer_x_pending") or recent_publication(now, state, news):
+        print("X posting gap or pending news receipt; FDR slots remain due for recovery.")
+        return
+    key, board = ready[0]
     with tempfile.TemporaryDirectory() as temp:
         archive = Path(temp) / "fdr.zip"
         run_id, artifact_id = await asyncio.to_thread(download_latest, token, archive)

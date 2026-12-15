@@ -4,11 +4,11 @@ on:
   pull_request:
     paths:
       - 'src/fdr_x.py'
+      - 'src/fdr_editorial.py'
       - 'tests/test_fdr_x.py'
       - '.github/workflows/fdr-x.yml'
   schedule:
-    - cron: '0,20,40 11,12,13 * * *'
-    - cron: '0,20,40 19,20,21 * * 1,2'
+    - cron: '0,30 * * * *'
 permissions:
   contents: read
   actions: read
