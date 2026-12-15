@@ -3083,6 +3083,31 @@ async def main(post: bool = True):
             status["no_post_reason"] = status["no_post_reason"] or "daily_limit_reached"
             print("[BOT] Daily limit reached — nothing will post today.")
 
+        # Reconcile an already accepted submission even on a quiet news poll.
+        # A missing new candidate must not strand an in-flight Buffer receipt.
+        buffer_enabled = os.getenv("X_PUBLISHER") == "buffer"
+        pending = data.get("buffer_x_pending") if buffer_enabled else None
+        if pending and post and not DRY_RUN:
+            try:
+                if not pending.get("id") or not isinstance(pending.get("item"), dict):
+                    raise BufferError("The preceding submission has no Buffer ID; reconcile it before another send")
+                client = BufferX(os.getenv("BUFFER_X_API_KEY"))
+                await client.verify_account()
+                delivery = buffer_x_receipt(await client.fetch(pending["id"]))
+                if delivery is None:
+                    status["no_post_reason"] = "x_buffer_receipt_pending"
+                    print("[BUFFER-X] Still waiting for the existing post; nothing new submitted.")
+                    return
+                _save_confirmed_buffer_post(pending["item"], data, delivery)
+                posted = 1
+                status["published_posts"].append(delivery.url)
+                return
+            except BufferError as exc:
+                print(f"[BUFFER-X] {exc}")
+                status["x_backoff"] = "buffer_reconciliation_required"
+                status["no_post_reason"] = "x_buffer_reconciliation_required"
+                return
+
         # Execute V2. Legacy extraction supplies hints only; V2 owns publication.
         queue = await scrape(data, fpl=fpl, verification_runtime=_VERIFICATION_RUNTIME)
         if not queue:
@@ -3136,28 +3161,6 @@ async def main(post: bool = True):
                   + ". Set ENABLE_AUTOPOST=true to enable live posting.")
             return
 
-        buffer_enabled = os.getenv("X_PUBLISHER") == "buffer"
-        pending = data.get("buffer_x_pending") if buffer_enabled else None
-        if pending:
-            try:
-                if not pending.get("id") or not isinstance(pending.get("item"), dict):
-                    raise BufferError("The preceding submission has no Buffer ID; reconcile it before another send")
-                client = BufferX(os.getenv("BUFFER_X_API_KEY"))
-                await client.verify_account()
-                delivery = buffer_x_receipt(await client.fetch(pending["id"]))
-                if delivery is None:
-                    status["no_post_reason"] = "x_buffer_receipt_pending"
-                    print("[BUFFER-X] Still waiting for the existing post; nothing new submitted.")
-                    return
-                _save_confirmed_buffer_post(pending["item"], data, delivery)
-                posted = 1
-                status["published_posts"].append(delivery.url)
-                return
-            except BufferError as exc:
-                print(f"[BUFFER-X] {exc}")
-                status["x_backoff"] = "buffer_reconciliation_required"
-                status["no_post_reason"] = "x_buffer_reconciliation_required"
-                return
         if buffer_enabled and os.getenv("BUFFER_X_MODE") == "canary" and data.get("buffer_x_canary_post_id"):
             status["no_post_reason"] = "buffer_canary_already_confirmed"
             print("[BUFFER-X] The one-post verification is already recorded; no additional post.")
