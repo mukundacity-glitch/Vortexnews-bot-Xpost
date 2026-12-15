@@ -5,7 +5,7 @@ rumour feeds, general news, market values, or wording as confirmation.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, asdict
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from html.parser import HTMLParser
@@ -18,7 +18,7 @@ import requests
 URL = "https://www.fotmob.com/leagues/47/transfers/premier-league/players"
 SOURCE_ID = "data.fotmob.confirmed"
 LEAGUE_ID = 47
-AGE = timedelta(hours=36)
+AGE = timedelta(hours=24)
 UK = ZoneInfo("Europe/London")
 MAX_BYTES = 8_000_000
 CONFIRMED_STATES = {"", "confirmed", "official", "completed", "done"}
@@ -193,3 +193,32 @@ def fetch_confirmed(now: datetime | None = None) -> list[ConfirmedMove]:
             if len(payload) > MAX_BYTES:
                 raise ValueError("FotMob Confirmed page too large")
     return parse_confirmed(payload.decode("utf-8"), now or datetime.now(timezone.utc))
+
+
+def remember_confirmed(ledger, moves):
+    """Persist only rows returned by the structured Confirmed adapter."""
+    queue=ledger.setdefault("confirmed_move_queue", {})
+    for move in moves:
+        if move.source_id!=SOURCE_ID:
+            continue
+        row=asdict(move)
+        row["published"]=move.published.isoformat()
+        queue[move.key]=row
+
+
+def queued_confirmed(ledger, now):
+    queue=ledger.setdefault("confirmed_move_queue", {})
+    ready=[]
+    from .official_news import move_duplicate
+    for key,row in list(queue.items()):
+        try:
+            move=ConfirmedMove(**(row | {"published":_time(row["published"])}))
+            if move.key!=key or move.source_id!=SOURCE_ID or not key.startswith("fotmob47-") or move.kind not in {"Contract extension","Loan","Free transfer","Permanent transfer"}:
+                raise ValueError("Invalid queued confirmation")
+            if move.is_fresh(now) and not move_duplicate(move,ledger,now):
+                ready.append(move)
+                continue
+        except (TypeError,ValueError,KeyError,AttributeError):
+            pass
+        queue.pop(key,None)
+    return sorted(ready,key=lambda m:(m.published,m.key))

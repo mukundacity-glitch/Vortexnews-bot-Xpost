@@ -147,6 +147,14 @@ jobs:
           FDR_NEWS_HOLD_FILE: ${{ runner.temp }}/fdr-news-hold
         run: python -u -m src.fdr_x
 
+      - name: Publish one ready weekly XG report
+        if: ${{ !cancelled() && github.event_name == 'schedule' && steps.test_gate.outcome == 'success' && steps.rollout.outputs.mode == 'live' && vars.ENABLE_AUTOPOST != 'false' && vars.DRY_RUN != 'true' && vars.VERIFICATION_RECOVERY_COMPLETE == 'true' && github.ref == 'refs/heads/main' }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          BUFFER_X_API_KEY: ${{ secrets.BUFFER_X_API_KEY }}
+          FDR_NEWS_HOLD_FILE: ${{ runner.temp }}/fdr-news-hold
+        run: python -u -m src.weekly_xg publish
+
       - name: Run bot
         id: run
         # A failed FDR source must not prevent authoritative news collection.
@@ -155,6 +163,7 @@ jobs:
         env:
           X_PUBLISHER: buffer
           NEWS_DURABLE_RECEIPTS: 'true'
+          ENFORCE_X_WINDOW: 'true'
           BUFFER_X_API_KEY: ${{ secrets.BUFFER_X_API_KEY }}
           BUFFER_X_MODE: ${{ steps.rollout.outputs.mode }}
           FDR_NEWS_HOLD_FILE: ${{ runner.temp }}/fdr-news-hold
