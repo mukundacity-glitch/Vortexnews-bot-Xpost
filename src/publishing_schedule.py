@@ -41,11 +41,19 @@ def news_hold_reason(fdr_state: dict, now: datetime, *, reserved_gap: bool = Fal
     return None
 
 
+def legacy_recovery_required(state: dict, *, event: str, recovery_complete: bool) -> bool:
+    """Preserve explicit recovery and manual diagnostics; no legacy poll on a clean tick."""
+    return event != "schedule" or not recovery_complete or bool(state.get("buffer_x_pending"))
+
+
 def main():
     state = json.loads(Path("data/posted_news.json").read_text(encoding="utf-8"))
     mode = effective_buffer_mode(os.getenv("CONFIGURED_BUFFER_MODE", ""), state)
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
         out.write(f"mode={mode}\n")
+        required = legacy_recovery_required(state, event=os.getenv("GITHUB_EVENT_NAME", ""),
+                                            recovery_complete=os.getenv("VERIFICATION_RECOVERY_COMPLETE") == "true")
+        out.write(f"legacy_required={str(required).lower()}\n")
     print(f"Effective Buffer publishing mode: {mode}")
 
 
