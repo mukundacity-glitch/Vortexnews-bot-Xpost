@@ -7,8 +7,7 @@ on:
       - 'src/fdr_editorial.py'
       - 'tests/test_fdr_x.py'
       - '.github/workflows/fdr-x.yml'
-  schedule:
-    - cron: '0,30 * * * *'
+  # Live editions are drained by the serialized bot.yml scheduler.
 permissions:
   contents: read
   actions: read
@@ -33,25 +32,3 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           FDR_ARTIFACT_READER: ${{ secrets.FDR_ARTIFACT_READER }}
         run: python -u -m src.fdr_x --preview
-  publish:
-    if: github.event_name == 'schedule' && github.ref == 'refs/heads/main' && vars.BUFFER_X_MODE == 'live' && vars.BOT_PAUSED != 'true' && vars.ENABLE_AUTOPOST == 'true' && vars.DRY_RUN != 'true'
-    permissions:
-      contents: write
-      actions: read
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: main
-          fetch-depth: 0
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-      - run: python -m pip install -r requirements.txt
-      - name: Verify latest FDR export and publish only the due board
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          FDR_ARTIFACT_READER: ${{ secrets.FDR_ARTIFACT_READER }}
-          BUFFER_X_API_KEY: ${{ secrets.BUFFER_X_API_KEY }}
-        run: python -u -m src.fdr_x

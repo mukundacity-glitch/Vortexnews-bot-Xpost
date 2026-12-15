@@ -1781,8 +1781,15 @@ def checkpoint_news_receipt(data):
                             "user.email=bot@users.noreply.github.com","commit",
                             "-m","persist X receipt [skip ci]","--",path],
                            check=True,timeout=30,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-        subprocess.run(["git","push","origin","HEAD:main"],check=True,timeout=60,
-                       stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        for _ in range(3):
+            subprocess.run(["git","pull","--rebase","--autostash","origin","main"],
+                           check=True,timeout=60,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+            pushed = subprocess.run(["git","push","origin","HEAD:main"],timeout=60,
+                                    stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+            if pushed.returncode == 0:
+                break
+        else:
+            raise RuntimeError("cannot persist news receipt after three attempts")
     except (OSError,RuntimeError,subprocess.SubprocessError) as exc:
         raise XBackoffError("receipt_checkpoint_failed",
                             "Unable to persist X receipt on main; inspect before retrying") from exc
@@ -3160,6 +3167,21 @@ async def main(post: bool = True):
                   + (f", text in {DRAFTS_FOLDER}/" if SAVE_DRAFTS_TO_DISK else "")
                   + ". Set ENABLE_AUTOPOST=true to enable live posting.")
             return
+
+        # The shared workflow has already offered the oldest due FDR slot a turn.
+        # Continue collecting/rendering news, but do not send over an unresolved
+        # FDR receipt or a validated edition reserving the next shared gap.
+        if buffer_enabled and os.getenv("FDR_NEWS_HOLD_FILE"):
+            from src.fdr_x import load_state as load_fdr_state
+            from src.publishing_schedule import news_hold_reason
+            hold_reason = news_hold_reason(
+                load_fdr_state(), datetime.now(timezone.utc),
+                reserved_gap=Path(os.environ["FDR_NEWS_HOLD_FILE"]).exists(),
+            )
+            if hold_reason:
+                status["no_post_reason"] = hold_reason
+                print(f"[BUFFER-X] {hold_reason}; fresh news remains eligible on the next poll.")
+                return
 
         if buffer_enabled and os.getenv("BUFFER_X_MODE") == "canary" and data.get("buffer_x_canary_post_id"):
             status["no_post_reason"] = "buffer_canary_already_confirmed"

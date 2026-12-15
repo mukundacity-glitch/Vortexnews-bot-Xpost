@@ -50,7 +50,7 @@ on:
 permissions:
   contents: write
 concurrency:
-  group: ${{ github.event_name == 'schedule' && 'fpl-vortex-bot' || format('draft-preview-{0}', github.ref) }}
+  group: ${{ github.event_name == 'schedule' && 'fpl-vortex-drafts' || format('draft-preview-{0}', github.ref) }}
   cancel-in-progress: false
 jobs:
   drafts:
@@ -170,8 +170,13 @@ jobs:
           git add data/draft_schedule_state.json data/fpl_match_history.json
           if ! git diff --cached --quiet; then
             git commit -m "chore: save verified draft receipts and official history [skip ci]"
-            git pull --rebase origin main
-            git push
+            for attempt in 1 2 3; do
+              git pull --rebase origin main
+              if git push; then exit 0; fi
+              sleep 3
+            done
+            echo '::error::Could not persist draft receipts after 3 attempts'
+            exit 1
           fi
 
   six-differentials-preview:
