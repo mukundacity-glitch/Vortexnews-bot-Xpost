@@ -76,8 +76,22 @@ jobs:
           ref: main
           fetch-depth: 0
 
+      - name: Set up Python
+        if: steps.window.outputs.should_run == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Resolve approved Buffer rollout
+        id: rollout
+        env:
+          CONFIGURED_BUFFER_MODE: ${{ vars.BUFFER_X_MODE }}
+          VERIFICATION_RECOVERY_COMPLETE: ${{ vars.VERIFICATION_RECOVERY_COMPLETE }}
+        run: python -m src.publishing_schedule
+
       - name: Restore validated V2 verification database
         id: restore_valid
+        if: steps.rollout.outputs.legacy_required == 'true'
         uses: actions/cache/restore@v4
         with:
           path: data/verification.sqlite3
@@ -87,7 +101,7 @@ jobs:
 
       - name: Recover last known usable historical database
         id: restore_history
-        if: steps.restore_valid.outputs.cache-matched-key == '' && vars.VERIFICATION_RECOVERY_COMPLETE != 'true'
+        if: steps.rollout.outputs.legacy_required == 'true' && steps.restore_valid.outputs.cache-matched-key == '' && vars.VERIFICATION_RECOVERY_COMPLETE != 'true'
         uses: actions/cache/restore@v4
         with:
           path: data/verification.sqlite3
@@ -97,7 +111,8 @@ jobs:
       # Keep the current tracked posting ledger untouched. The historical
       # cache was created with only the SQLite path; cache versions depend on paths.
 
-      - name: Verify recovered database before any processing
+      - name: Verify historical database for recovery or manual diagnostics
+        if: steps.rollout.outputs.legacy_required == 'true'
         run: |
           python3 - <<'PY'
           import sqlite3
@@ -117,12 +132,6 @@ jobs:
       # Recovery mode is intentionally read-only with respect to X and the bot.
       # Do not opt into production until restored history has been reconciled.
 
-      - name: Set up Python
-        if: steps.window.outputs.should_run == 'true'
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-
       - name: Install dependencies
         if: steps.window.outputs.should_run == 'true'
         run: |
@@ -136,12 +145,6 @@ jobs:
           DAILY_AVAILABILITY_ONLY: 'false'
           CONDITIONAL_DIGESTS_ONLY: 'false'
         run: python -m pytest -q
-
-      - name: Resolve approved Buffer rollout
-        id: rollout
-        env:
-          CONFIGURED_BUFFER_MODE: ${{ vars.BUFFER_X_MODE }}
-        run: python -m src.publishing_schedule
 
       - name: Collect every active match and queue fresh match facts
         id: match_collect
@@ -196,11 +199,11 @@ jobs:
         timeout-minutes: 5
         run: python -u -m src.live_matches priority
 
-      - name: Run bot
+      - name: Reconcile legacy receipts or run manual diagnostics
         id: run
-        # A failed FDR source must not prevent authoritative news collection.
-        # Its failure remains visible in the workflow; unresolved receipts still block new sends.
-        if: ${{ !cancelled() && steps.test_gate.outcome == 'success' && steps.rollout.outcome == 'success' && steps.window.outputs.should_run == 'true' && vars.VERIFICATION_RECOVERY_COMPLETE == 'true' && github.ref == 'refs/heads/main' }}
+        # All new editions use the dedicated digest/live/FDR/XG publishers.
+        # The historical runner is kept only for pending receipts/manual diagnostics.
+        if: ${{ !cancelled() && steps.test_gate.outcome == 'success' && steps.rollout.outcome == 'success' && steps.rollout.outputs.legacy_required == 'true' && steps.window.outputs.should_run == 'true' && vars.VERIFICATION_RECOVERY_COMPLETE == 'true' && github.ref == 'refs/heads/main' }}
         env:
           X_PUBLISHER: buffer
           NEWS_DURABLE_RECEIPTS: 'true'
@@ -234,7 +237,7 @@ jobs:
         run: python -u -m src.live_matches publish
 
       - name: Save generated cards for inspection
-        if: always() && steps.window.outputs.should_run == 'true'
+        if: always() && steps.run.outcome != 'skipped' && steps.run.outcome != ''
         uses: actions/upload-artifact@v4
         with:
           name: cards-${{ github.run_id }}
@@ -245,7 +248,7 @@ jobs:
             queue/dryrun/*.png
 
       - name: Save run status for inspection
-        if: always() && steps.window.outputs.should_run == 'true'
+        if: always() && steps.run.outcome != 'skipped' && steps.run.outcome != ''
         uses: actions/upload-artifact@v4
         with:
           name: run-status-${{ github.run_id }}
@@ -254,11 +257,11 @@ jobs:
           path: data/last_run_status.json
 
       - name: Verification V2 shadow report
-        if: steps.window.outputs.should_run == 'true' && vars.VERIFICATION_RECOVERY_COMPLETE == 'true' && github.ref == 'refs/heads/main'
+        if: steps.run.outcome == 'success' && vars.VERIFICATION_RECOVERY_COMPLETE == 'true' && github.ref == 'refs/heads/main'
         run: python tools/v2_report.py || true
 
       - name: Persist state (dedup, daily count, deferred queue)
-        if: always() && steps.window.outputs.should_run == 'true' && vars.VERIFICATION_RECOVERY_COMPLETE == 'true' && github.ref == 'refs/heads/main'
+        if: always() && steps.run.outcome != 'skipped' && steps.run.outcome != '' && vars.VERIFICATION_RECOVERY_COMPLETE == 'true' && github.ref == 'refs/heads/main'
         run: |
           git config user.name "fpl-vortex-bot"
           git config user.email "bot@users.noreply.github.com"
@@ -283,7 +286,7 @@ jobs:
 
       - name: Validate verification database before saving
         id: verify_db
-        if: always() && steps.window.outputs.should_run == 'true'
+        if: always() && steps.rollout.outputs.legacy_required == 'true' && steps.window.outputs.should_run == 'true'
         run: |
           python - <<'PY'
           import sqlite3

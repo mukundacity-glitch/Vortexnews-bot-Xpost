@@ -45,7 +45,7 @@ You can also disable the `FPL Vortex Bot` workflow in the Actions UI.
 
 ## Production behavior
 
-The scheduled GitHub workflow checks both approved news sources. No qualifying change means no post. FPL availability and FotMob transfers can proceed independently if the other feed is unavailable. An X post is recorded only after X confirms a real post ID.
+The scheduled GitHub workflow uses dedicated combined digests, FDR and XG report publishers, Manchester United match coverage and the full gameweek recap. Official FPL availability and confirmed FotMob transfers/loans/extensions are independent. The separate pre-deadline press report uses source-linked editorial state with an official FPL fallback. No qualifying change means no news digest. A delivery is recorded only after a confirmed X permalink. The historical individual-news runner is not invoked on clean scheduled ticks; it is retained for manual diagnostics and unresolved legacy receipts. See [the production rollout](docs/unified-x-publisher.md) and [conditional digests](docs/CONDITIONAL_DIGESTS.md).
 
 The existing duplicate ledger, posting caps, account cooldowns and recovery controls remain in place. If GitHub reports that recovery mode is active, the run intentionally creates previews only; neither news source can post while recovery mode is active.
 

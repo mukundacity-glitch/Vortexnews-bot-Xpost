@@ -1,22 +1,9 @@
 # X publisher production rollout
 
-The confirmed one-post Buffer canary has completed. A legacy `BUFFER_X_MODE=canary`
-is promoted to live only when the tracked ledger contains its matching X permalink.
-`BUFFER_X_MODE=off`, `ENABLE_AUTOPOST=false`, `BOT_PAUSED=true`, and `DRY_RUN=true`
-remain explicit operator controls. Unconfirmed canaries remain manual-only.
-Code pushes run the separate Python test workflow, not the publisher; PR checks have an isolated concurrency group. Scheduled and manual production runs use the newest main.
+The ten-minute scheduled bot is the sole automatic X publishing worker. It serializes confirmed transfer/loan/contract, price-watch, deadline team-news, availability, FDR, XG and match-event/roundup lanes. The XG generation workflow is nonpublishing and the central draft scheduler remains draft-only. Telegram mirroring is manual only. All other repositories are read-only.
 
-The existing twenty-minute bot tick is the sole automatic X publishing worker.
-It checks due FDR editions first, then collects news; a validated FDR edition may
-reserve the next 30-minute shared posting gap. A failed FDR source does not block
-news collection or new sends unless an unresolved receipt or confirmed posting gap
-exists. No expired news or expired board editions are replayed as fresh.
-FDR's own workflow remains a manual nonpublishing preview. Telegram's X mirror
-remains manual-only and uses the same worker concurrency group. The Telegram
-and Discord source repositories are unchanged. Draft-only generation has its
-own concurrency group and cannot displace a scheduled X publishing run.
+The approved Buffer canary is promoted only with its matching X permalink in the retained ledger. Off, pause, dry-run, auto-post-disabled and explicit verification recovery controls remain intact. Shared publication receipts, six posts/day, 35 per rolling week, 45-minute minimum gap and the 07:00–20:00 Eastern window apply. Routine content waits on matchdays; deadline-critical news and Manchester United match coverage follow their dedicated rules. A full gameweek summary includes the league's completed fixtures. No stale replay.
 
-GitHub Actions schedules are best-effort. Reconstructed FDR obligations and
-fresh official state re-polling recover eligible work; external outages,
-superseded states, platform quotas and uncertain submissions cannot be guaranteed
-delivery. The source artifact token must still be verified by an actual Actions run.
+On an ordinary scheduled run, the superseded individual-news runner and its V2 database restoration are skipped. They remain available for unresolved legacy Buffer receipts, explicit recovery and manual diagnostics. Do not delete historical receipts or regression fixtures. The direct publishers each maintain their own durable state and use the shared account ledger. No historical database reset is authorized.
+
+GitHub schedules are best-effort. A passing regression suite does not prove an actual live send. External outages, quotas, superseded states, uncertain receipts and delayed execution can prevent publication. Inspect Actions and actual X permalinks before declaring end-to-end production verified.
