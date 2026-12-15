@@ -166,6 +166,20 @@ FOLLOW = (
     "Keep an eye on availability.", "Don't ignore minutes risk.",
     "Consider the opportunity cost.", "Look beyond the headline.",
 )
+CONTEXT = {
+    "03": ("", "A league fixture alone doesn't tell the whole story.",
+           "Fixture congestion can change a player's appeal even when the FDR looks good.",
+           "Kickoff gaps are a rotation clue, not a prediction of the starting XI.",
+           "Compare the full club calendar with your bench cover before the deadline."),
+    "04": ("", "A good fixture run is only valuable if the player gets enough minutes.",
+           "Projected goals and clean sheets are expectations, not guaranteed returns.",
+           "Compare the whole fixture run with the cost of your proposed transfer.",
+           "A strong run across several deadlines is more useful than one favourable match."),
+    "05": ("", "These are market-implied expectations, not guaranteed FPL points.",
+           "The strongest team projection isn't automatically the best individual captain.",
+           "The market helps identify team upside; minutes determine who can benefit.",
+           "Clean-sheet odds matter for defenders, but price and minutes matter too."),
+}
 CLOSE = (
     "", " What's your move?", " Who makes your XI?", " Who are you targeting?",
     " Who gets your armband?", " What's your priority?", " Who would you back?",
@@ -180,10 +194,10 @@ def render(board, payload, market, weeks, now):
     day = now.astimezone(ET).date().toordinal()
     # Full, independently meaningful clauses only; never pad with spaces or cut facts.
     options = []
-    for hook, advice, follow, close in product(HOOKS[board], ADVICE[board], FOLLOW, CLOSE):
+    for hook, advice, follow, context, close in product(HOOKS[board], ADVICE[board], FOLLOW, CONTEXT[board], CLOSE):
         if board != "05" and ("armband" in close or "captaincy" in follow):
             continue
-        body = f"{hook} {fact} {advice} {follow}{close} {tags}"
+        body = " ".join(part for part in (hook, fact, advice, follow, context, close.strip(), tags) if part)
         if body.isascii() and 276 <= len(body) <= 279:
             options.append(body)
     if not options:

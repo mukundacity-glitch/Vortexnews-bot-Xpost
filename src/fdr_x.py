@@ -314,14 +314,21 @@ async def main(preview=False):
     if news.get("buffer_x_pending") or recent_publication(now, state, news):
         print("X posting gap or pending news receipt; FDR slots remain due for recovery.")
         return
-    key, board = ready[0]
+    # A bad individual board must not block unrelated due editions.
     with tempfile.TemporaryDirectory() as temp:
         archive = Path(temp) / "fdr.zip"
         run_id, artifact_id = await asyncio.to_thread(download_latest, token, archive)
-        raw, caption = prepare(archive, board, now)
-    client = BufferX(os.getenv("BUFFER_X_API_KEY"))
-    await client.verify_account()
-    await publish(client, key, board, raw, caption, run_id, artifact_id, state)
+        for key, board in ready:
+            try:
+                raw, caption = prepare(archive, board, datetime.now(timezone.utc))
+            except (ValueError, KeyError, TypeError) as exc:
+                print(f"::warning::FDR slot {key} remains due ({type(exc).__name__}); checking other slots")
+                continue
+            client = BufferX(os.getenv("BUFFER_X_API_KEY"))
+            await client.verify_account()
+            await publish(client, key, board, raw, caption, run_id, artifact_id, state)
+            return
+    raise ValueError("No due FDR edition has valid current evidence; all remain eligible for recovery")
 
 
 if __name__ == "__main__":

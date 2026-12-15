@@ -13,7 +13,7 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: fdr-x-${{ github.event_name == 'schedule' && 'live' || github.run_id }}
+  group: ${{ github.event_name == 'schedule' && 'fpl-vortex-bot' || format('fdr-x-preview-{0}', github.run_id) }}
   cancel-in-progress: false
 jobs:
   preview:
