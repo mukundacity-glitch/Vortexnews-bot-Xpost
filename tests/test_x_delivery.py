@@ -243,6 +243,39 @@ def test_posting_run_never_consumes_failed_stories(publication, monkeypatch, tmp
         assert not posting_failed(status)
 
 
+def test_pending_buffer_receipt_reconciles_even_without_new_candidates(publication, monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    runtime, decision, item, data = publication
+    data["buffer_x_pending"] = {"id": "buffer-pending", "item": item}
+    client = Mock()
+    client.verify_account = AsyncMock()
+    client.fetch = AsyncMock(return_value={"id": "buffer-pending"})
+    delivery = SimpleNamespace(tweet_id=TWEET_ID, url=f"https://x.com/i/web/status/{TWEET_ID}")
+    monkeypatch.setenv("X_PUBLISHER", "buffer")
+    monkeypatch.setattr(main, "BufferX", lambda *_: client)
+    monkeypatch.setattr(main, "buffer_x_receipt", lambda _: delivery)
+    monkeypatch.setattr(main, "_VERIFICATION_RUNTIME", None)
+    monkeypatch.setattr(main, "VerificationRuntime", lambda **kwargs: runtime)
+    monkeypatch.setattr(main, "init_club_data", lambda: None)
+    monkeypatch.setattr(main, "fetch_fpl_data", lambda: {})
+    monkeypatch.setattr(main, "load_data", lambda: data)
+    monkeypatch.setattr(main, "scrape", AsyncMock(return_value=[]))
+    monkeypatch.setattr(main, "ENABLE_AUTOPOST", True)
+    monkeypatch.setattr(main, "checkpoint_news_receipt", lambda _: None)
+    rollout = runtime.config.rollout_config
+    monkeypatch.setenv(rollout["live_environment_variable"], rollout["live_required_value"])
+    monkeypatch.setattr(main, "RUN_STATUS_FILE", tmp_path / "run-status.json")
+
+    asyncio.run(main.main())
+
+    client.fetch.assert_awaited_once_with("buffer-pending")
+    main.scrape.assert_not_awaited()
+    assert "buffer_x_pending" not in data
+    assert data["stories"][item["key"]]["x_post_id"] == TWEET_ID
+
+
 def test_diagnostic_excludes_retweets_and_embedded_quotes():
     def tweet(id_, author, **extra):
         return {"__typename": "Tweet", "rest_id": id_,
