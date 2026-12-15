@@ -38,7 +38,7 @@ CLUB_ALIASES=(
 def club_priority(clubs):
     labels={feed.norm(name) for name in clubs}
     for i,aliases in enumerate(CLUB_ALIASES):
-        if labels & aliases:
+        if labels & {feed.norm(alias) for alias in aliases}:
             return 0 if i==0 else 1
     return None
 
