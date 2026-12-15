@@ -128,10 +128,10 @@ def number(v):
 
 
 def rich_stats(rows):
-    out={}
+    out={}; invalid=set()
     for row in rows:
         label=STAT_LABELS.get(norm(row.get("title"))) or STAT_LABELS.get(norm(row.get("key")))
-        if not label:
+        if not label or label in invalid:
             continue
         try:
             pair=[number(row["home"]),number(row["away"])]
@@ -140,7 +140,7 @@ def rich_stats(rows):
             if label!="Possession" and any(type(x) is not int for x in pair):
                 continue
             if label in out and out[label]!=pair:
-                raise ValueError("Conflicting duplicate metric")
+                out.pop(label,None); invalid.add(label); continue
             out[label]=pair
         except (TypeError,ValueError,KeyError):
             continue
@@ -176,6 +176,21 @@ def pitch_snapshot(f, bound, data, now):
             "minute":(data.get("clock") or {}).get("minute"),"at":observed.isoformat()}
 
 
+def final_stats(f,bound,data,now):
+    if data.get("match_id")!=bound["id"] or bound.get("status")!="finished" or [
+            bound.get("score_home"),bound.get("score_away")]!=score(f):
+        raise ValueError("Final match identity or result mismatch")
+    for side in ("home","away"):
+        a=data[side+"_team"]; b=bound[side+"_team"]
+        if a.get("id")!=b.get("id") and norm(a.get("name"))!=norm(b.get("name")):
+            raise ValueError("Final statistic team mismatch")
+    periods=[p for p in data.get("periods",[]) if norm(p.get("period")) in {"all","fulltime","fullmatch","match"}]
+    if len(periods)!=1:
+        raise ValueError("Missing full-match statistic period")
+    rows=[item for g in periods[0].get("groups",[]) for item in g.get("items",[])]
+    return {"stats":rich_stats(rows),"timeline":[],"minute":90,"at":now.isoformat()}
+
+
 def enrich(fixtures,teams,now,key=None):
     if not key:
         print("::warning::PITCHAPI_API_KEY is not configured; official FPL counts only. Missing match statistics remain unavailable.")
@@ -194,7 +209,13 @@ def enrich(fixtures,teams,now,key=None):
                 print(f"::warning::No unique supplemental match mapping for FPL fixture {f['id']}")
                 continue
             data=get("matches/"+bound["id"]+"/live",key)
-            result[f["id"]]=pitch_snapshot(f,bound,data,datetime.now(timezone.utc))
+            try:
+                result[f["id"]]=pitch_snapshot(f,bound,data,datetime.now(timezone.utc))
+            except (ValueError,TypeError,KeyError,AttributeError):
+                if not final(f):
+                    raise
+                data=get("matches/"+bound["id"]+"/stats",key)
+                result[f["id"]]=final_stats(f,bound,data,datetime.now(timezone.utc))
         except requests.HTTPError as exc:
             print(f"::warning::Supplemental match feed HTTP {exc.response.status_code if exc.response is not None else 'unknown'}")
             if exc.response is not None and exc.response.status_code in {401,403,429}:

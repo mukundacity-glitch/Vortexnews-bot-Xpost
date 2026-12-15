@@ -2,10 +2,10 @@ name: 01 - Official FPL Availability Bot
 
 # Near real-time official FPL player availability monitor.
 # GitHub scheduling is best-effort; Python owns freshness, deduplication and
-# posting limits. Only official FPL availability and FotMob Confirmed transfers.
+# posting limits. Official FPL/FotMob confirmed news, live match lane and routine reports.
 on:
   schedule:
-    - cron: "*/20 * * * *"
+    - cron: "*/10 * * * *"
   workflow_dispatch: {}
   pull_request:
     paths:
@@ -138,8 +138,16 @@ jobs:
           CONFIGURED_BUFFER_MODE: ${{ vars.BUFFER_X_MODE }}
         run: python -m src.publishing_schedule
 
+      - name: Collect every active match and queue fresh match facts
+        id: match_collect
+        if: ${{ !cancelled() && github.event_name == 'schedule' && steps.test_gate.outcome == 'success' && steps.rollout.outcome == 'success' && vars.VERIFICATION_RECOVERY_COMPLETE == 'true' && github.ref == 'refs/heads/main' }}
+        env:
+          PITCHAPI_API_KEY: ${{ secrets.PITCHAPI_API_KEY || secrets.PITCH_API_KEY || secrets.PITCHAPI_KEY }}
+        timeout-minutes: 5
+        run: python -u -m src.live_matches collect
+
       - name: Publish due FDR edition before new news, if eligible
-        if: github.event_name == 'schedule' && steps.rollout.outputs.mode == 'live' && vars.ENABLE_AUTOPOST != 'false' && vars.DRY_RUN != 'true' && vars.VERIFICATION_RECOVERY_COMPLETE == 'true' && github.ref == 'refs/heads/main'
+        if: ${{ !cancelled() && github.event_name == 'schedule' && steps.test_gate.outcome == 'success' && steps.rollout.outputs.mode == 'live' && vars.ENABLE_AUTOPOST != 'false' && vars.DRY_RUN != 'true' && vars.VERIFICATION_RECOVERY_COMPLETE == 'true' && github.ref == 'refs/heads/main' }}
         env:
           GITHUB_TOKEN: ${{ github.token }}
           FDR_ARTIFACT_READER: ${{ secrets.FDR_ARTIFACT_READER }}
@@ -182,6 +190,13 @@ jobs:
           COOLDOWN_FLAGGED_MIN: 180
           COOLDOWN_RATELIMIT_MIN: 30
         run: python -u main.py
+
+      - name: Deliver one fresh match batch after immediate news
+        if: ${{ !cancelled() && github.event_name == 'schedule' && steps.test_gate.outcome == 'success' && steps.rollout.outputs.mode == 'live' && vars.ENABLE_AUTOPOST != 'false' && vars.DRY_RUN != 'true' && vars.VERIFICATION_RECOVERY_COMPLETE == 'true' && github.ref == 'refs/heads/main' }}
+        env:
+          BUFFER_X_API_KEY: ${{ secrets.BUFFER_X_API_KEY }}
+        timeout-minutes: 5
+        run: python -u -m src.live_matches publish
 
       - name: Save generated cards for inspection
         if: always() && steps.window.outputs.should_run == 'true'
