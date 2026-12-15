@@ -186,3 +186,32 @@ def test_multiple_fixtures_share_one_paced_batch(tmp_path,monkeypatch):
     c.submit.assert_awaited_once()
     assert c.submit.await_args.args[1]==["a","b","c"]
     assert all(r["status"]=="delivered" for r in items(state,"event").values())
+
+
+def test_selected_clubs_united_priority_and_full_gameweek_summary():
+    club_names={1:"Man Utd",2:"Club 2",3:"Arsenal",4:"Club 4",5:"Club 5",6:"Club 6"}
+    boot={**BOOT,"teams":[{**t,"name":club_names.get(t["id"],t["name"])} for t in BOOT["teams"]]}
+    fixtures=[match(i=1,h=3,a=4,when=KICK-timedelta(minutes=10),done=True),
+              match(i=2,h=1,a=2,done=True),match(i=3,h=5,a=6,done=True)]
+    state={}
+    m.observe(boot,fixtures,{},state,NOW,selected_only=True)
+    assert len(items(state,"ft"))==2
+    assert state[m.pick(state,NOW)[0]]["group"]==m.key_for(m.season(boot),fixtures[1])
+    summary,=items(state,"summary")
+    assert len(state["_"+state[summary]["group"]]["rows"])==3
+    assert state["_"+m.key_for(m.season(boot),fixtures[2])]["stats"]
+    assert m.club_priority(["Manchester United","Liverpool"])==0
+    for club in ("Man City","Arsenal","Liverpool","Brighton & Hove Albion","Hull City"):
+        assert m.club_priority([club,"Other"])==1
+    assert m.club_priority(["Newcastle United","West Ham United"]) is None
+
+
+def test_scope_retires_legacy_unsent_but_keeps_receipts():
+    state={}
+    m.observe(BOOT,[match()],{},state,NOW)
+    events=list(items(state,"event"))
+    state[events[0]]["status"]="inflight"
+    m.apply_live_scope(state)
+    assert state[events[0]]["status"]=="inflight"
+    assert state[events[1]]["status"]=="outside_editorial_scope"
+    assert not m.backlog(state,NOW)
