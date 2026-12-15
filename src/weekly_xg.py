@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 import requests
 from PIL import Image
 from src.buffer_x import BufferX, BufferRejected, BufferError, CHANNEL, receipt
-from src.routine_policy import ET, stamp, routine_allowed, routine_send_allowed, read_ledger, routine_gap
+from src.routine_policy import ET, stamp, routine_allowed, routine_send_allowed, read_ledger, routine_gap, live_backlog
 from src.xg8_notebook import REPORTS, SOURCE_SHA256, sha
 
 LEDGER = "data/xg8_receipts.json"
@@ -223,7 +223,7 @@ async def publish_due():
         await reconcile(client,pending[0],state)
         return
     now=datetime.now(timezone.utc)
-    if not routine_allowed(now):
+    if not routine_allowed(now) or live_backlog(now):
         return
     for key,report,_ in slots(now,state):
         try:

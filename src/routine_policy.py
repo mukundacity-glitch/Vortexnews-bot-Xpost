@@ -8,7 +8,8 @@ import requests
 ET = ZoneInfo("America/New_York")
 FIXTURES = "https://fantasy.premierleague.com/api/fixtures/"
 GAP = timedelta(minutes=30)
-LEDGERS = ("data/fdr_x_receipts.json", "data/xg8_receipts.json", "data/telegram_x_mirror.json")
+LIVE_LEDGER = "data/live_match_receipts.json"
+LEDGERS = ("data/fdr_x_receipts.json", "data/xg8_receipts.json", "data/telegram_x_mirror.json", LIVE_LEDGER)
 
 
 def stamp(value):
@@ -95,11 +96,19 @@ def cap_reached(now, times, daily=16, hourly=4):
             or sum(timedelta(0) <= now-t < timedelta(hours=1) for t in times) >= hourly)
 
 
+def live_backlog(now=None):
+    now = now or datetime.now(timezone.utc)
+    return any(row.get("status") in {"queued", "retry"} and row.get("at") and row.get("expires")
+               and timedelta(0) <= now - stamp(row["at"]) <= timedelta(hours=24)
+               and now <= stamp(row["expires"])
+               for row in read_ledger(LIVE_LEDGER).values())
+
+
 def routine_send_allowed(exclude=None):
     now = datetime.now(timezone.utc)
     pending, times = account_receipts(exclude)
     return (not pending and not cap_reached(now, times)
-            and not any(now-t < GAP for t in times) and routine_allowed(now))
+            and not any(now-t < GAP for t in times) and not live_backlog(now) and routine_allowed(now))
 
 
 def news_hold(now):
@@ -112,6 +121,7 @@ def news_hold(now):
         return "account_posting_cap"
     for path in LEDGERS:
         for row in read_ledger(path).values():
-            if row.get("status")=="sent" and row.get("sent_at") and now-stamp(row["sent_at"])<GAP:
-                return "routine_posting_gap"
+            gap = timedelta(minutes=5) if path == LIVE_LEDGER else GAP
+            if row.get("status")=="sent" and row.get("sent_at") and now-stamp(row["sent_at"])<gap:
+                return "live_posting_gap" if path == LIVE_LEDGER else "routine_posting_gap"
     return None

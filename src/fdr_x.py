@@ -21,7 +21,7 @@ from PIL import Image
 
 from src.buffer_x import BufferError, BufferRejected, BufferX, CHANNEL, receipt
 from src.fdr_editorial import render as render_caption, current_gw
-from src.routine_policy import routine_allowed, routine_send_allowed, routine_gap
+from src.routine_policy import routine_allowed, routine_send_allowed, routine_gap, live_backlog
 
 ET = ZoneInfo("America/New_York")
 SOURCE = "mukundacity-glitch/FPL-VORTEX-YOUTUBE-POST"
@@ -308,8 +308,8 @@ async def main(preview=False):
         await client.verify_account()
         await reconcile(client, pending[0], state)
         return
-    if not routine_allowed(now):
-        print("Routine FDR deferred by matchday/window guard.")
+    if not routine_allowed(now) or live_backlog(now):
+        print("Routine FDR deferred by matchday/window/live-match priority guard.")
         return
     ready, expired = recovery_slots(now, state)
     if expired:
