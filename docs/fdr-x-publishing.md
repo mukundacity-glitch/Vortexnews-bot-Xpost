@@ -1,0 +1,11 @@
+# FPL-FDR X publishing
+
+Only boards 03, 04 and 05 are authorised. 03 Monday 15:00, 04 Tuesday 15:00, 05 every day 07:00 America/New_York (DST-aware). Half-hour checks reconstruct outstanding slots from Dec 16 2026; daily slots recover until the next morning, weekly slots until the next weekly edition. A 30-minute gap after confirmed news/FDR publication defers rather than drops a slot. Expired obligations are explicitly recorded and reported; never replay stale data. Nine scheduled posts/week, plus independently verified breaking news. No Telegram editions automatically publish to X; the former mirror is manual only.
+
+Read the latest successful main FPL-FDR workflow artifact from mukundacity-glitch/FPL-VORTEX-YOUTUBE-POST. Verify the archive digest, source freshness, exact image/caption checksums, roster and current market coverage. Do not modify the FDR source. Captions use same-generation structured metrics, rotating first-person rank advice and exactly three tags (#FPL, next official #GWn and one topic tag), 276–279 ASCII characters. Never fabricate odds, injuries or predictions. Approved fixed breaking-news templates remain unchanged.
+
+Manual workflow dispatch previews all three boards only. Scheduled sends require the existing live Buffer mode and approved X channel. A separate durable ledger reserves each local-date/board key before submission; ambiguous delivery blocks replay. GitHub's repository-scoped token may not have source artifact download permission. If preview reports access failure, add a fine-grained token restricted to FPL-VORTEX-YOUTUBE-POST with Actions: Read as FDR_ARTIFACT_READER in the X repository. Never expose or paste credentials into logs. Existing BUFFER_X_API_KEY is reused.
+
+Scheduled FDR publication shares the existing news workflow's concurrency group, preventing simultaneous publisher runs. Per-board preparation errors do not discard or block other eligible boards. GitHub may replace pending runs; the next tick reconstructs outstanding slots. This is a recovery policy, not a guarantee against extended upstream outages.
+
+Caption selection considers multiple independently meaningful sentence lengths, and preserves the exact numerical evidence and three approved hashtags. All scheduling remains on the FDR publisher branch until checks pass.
