@@ -1,0 +1,503 @@
+"""Season-scoped match event obligations, dynamic facts and one serialized publisher."""
+from __future__ import annotations
+import argparse
+import asyncio
+from collections import Counter,defaultdict
+from datetime import datetime,timedelta,timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+from statistics import median
+from PIL import Image, ImageDraw, ImageFont
+from src import live_match_feed as feed
+from src.buffer_x import BufferX, BufferError, BufferRejected, receipt
+from src.routine_policy import stamp,window,account_receipts,cap_reached,read_ledger,LEDGERS
+
+LEDGER="data/live_match_receipts.json"
+AGE=timedelta(hours=24)
+LIVE_GAP=timedelta(minutes=5)
+ROUTINE_GAP=timedelta(minutes=30)
+PENDING={"reserved","awaiting"}
+ACTIVE={"queued","retry"}
+
+
+def season(boot):
+    return min(stamp(e["deadline_time"]) for e in boot["events"]).date().isoformat()
+
+
+def key_for(season_id,f):
+    return f"{season_id}:fixture:{f['id']}"
+
+
+def digest(*args):
+    return hashlib.sha256(json.dumps(args,sort_keys=True,ensure_ascii=False).encode()).hexdigest()[:24]
+
+
+def now_utc():
+    return datetime.now(timezone.utc)
+
+
+def fresh(row,now):
+    try:
+        return timedelta(0)<=now-stamp(row["at"])<=AGE and now<=stamp(row["expires"])
+    except (KeyError,TypeError,ValueError,AttributeError):
+        return False
+
+
+def backlog(state,now):
+    return any(row.get("status") in ACTIVE and fresh(row,now) for row in state.values())
+
+
+def checkpoint(state):
+    path=Path(LEDGER)
+    path.parent.mkdir(exist_ok=True)
+    body=json.dumps(state,indent=2,sort_keys=True,ensure_ascii=False)+"\n"
+    if path.exists() and path.read_text(encoding="utf-8")==body:
+        return
+    tmp=path.with_suffix(".tmp")
+    tmp.write_text(body,encoding="utf-8")
+    tmp.replace(path)
+    subprocess.run(["git","add","--",LEDGER],check=True,timeout=30)
+    subprocess.run(["git","-c","user.name=FPL Vortex live matches","-c","user.email=bot@users.noreply.github.com","commit","-m","Persist live match queue and receipts [skip ci]","--",LEDGER],check=True,timeout=30)
+    for _ in range(3):
+        subprocess.run(["git","pull","--rebase","--autostash","origin","main"],check=True,timeout=60)
+        if subprocess.run(["git","push","origin","HEAD:main"],timeout=60).returncode==0:
+            return
+    raise RuntimeError("Match queue checkpoint failed; no submission allowed")
+
+
+def obligation(state,key,kind,group,gw,at,expires,text,**extra):
+    old=state.get(key)
+    if old and old.get("status") not in ACTIVE|{"retracted"}:
+        return
+    state[key]={"status":"queued" if not old or old["status"]=="retracted" else old["status"],
+                "kind":kind,"group":group,"gw":gw,"at":old["at"] if old else at.isoformat(),
+                "expires":expires.isoformat(),"text":text,**extra}
+    if old and "retry_at" in old:
+        state[key]["retry_at"]=old["retry_at"]
+
+
+def names(player):
+    return {feed.norm(player.get("web_name")),feed.norm(" ".join((player.get("first_name",""),player.get("second_name","")))),
+            feed.norm(player.get("second_name"))}-{""}
+
+
+def event_line(kind,player,ordinal,rich):
+    label={"goals_scored":"GOAL","assists":"FPL ASSIST","own_goals":"OWN GOAL"}[kind]
+    name=player.get("web_name") or " ".join((player.get("first_name",""),player.get("second_name",""))).strip()
+    if not name:
+        raise ValueError("Missing player name")
+    result=f"{label} · {name}"
+    if ordinal>1:
+        result+=f" ({ordinal} in match)"
+    field="assist" if kind=="assists" else "player"
+    matches=[row for row in rich.get("timeline",[]) if feed.norm(row.get(field)) in names(player)
+             and (kind=="assists" or (row["type"]=="own_goal")== (kind=="own_goals"))]
+    if len(matches)>=ordinal:
+        row=matches[ordinal-1]
+        result+=f" · {row['minute']}'"
+        if kind=="goals_scored" and row.get("assist"):
+            result+=f" · provider assist: {row['assist']}"
+    return result
+
+
+def ranks(values,value):
+    return sum(v<value for v in values)/len(values) if values else 0
+
+
+def feature_values(stats,minute):
+    """Counts remain actual counts. No early-game 90-minute extrapolation."""
+    out={}
+    for name,pair in stats.items():
+        a,b=pair
+        if a+b<=0:
+            continue
+        if name=="Possession":
+            out[(name,"gap")]=(abs(a-b),0 if a>=b else 1)
+        else:
+            out[(name,"count")]=(max(a,b),0 if a>=b else 1)
+            if a+b>=3:
+                out[(name,"gap")]=(abs(a-b)/(a+b),0 if a>=b else 1)
+    return out
+
+
+def history_features(fixtures,state,season_id,cutoff):
+    baseline=defaultdict(list)
+    for f in fixtures:
+        if f.get("finished") is not True or not f.get("kickoff_time") or stamp(f["kickoff_time"])>=cutoff:
+            continue
+        stats=feed.official_stats(f)
+        archived=state.get("_"+key_for(season_id,f),{})
+        stats.update(archived.get("stats",{}))
+        for key,(v,side) in feature_values(stats,90).items():
+            baseline[key].append(v)
+    return baseline
+
+
+PREDICATES={"unbeaten":lambda g,c:g>=c,"winless":lambda g,c:g<=c,
+            "wins":lambda g,c:g>c,"scoring":lambda g,c:g>0,
+            "conceding":lambda g,c:c>0,"clean sheets":lambda g,c:c==0}
+
+
+def team_results(fixtures,team,cutoff,include=None):
+    out=[]
+    for f in fixtures:
+        if not f.get("kickoff_time") or team not in (f["team_h"],f["team_a"]):
+            continue
+        t=stamp(f["kickoff_time"])
+        if not (f.get("finished") is True and t<cutoff or include==f["id"] and feed.final(f)):
+            continue
+        result=feed.score(f)
+        if result is not None:
+            g,c=result if team==f["team_h"] else result[::-1]
+            out.append((t,g,c))
+    return sorted(out)
+
+
+def streak(rows,pred):
+    n=0
+    for _,g,c in reversed(rows):
+        if not pred(g,c):
+            break
+        n+=1
+    return n
+
+
+def standout(f,stats,minute,teams,fixtures,state,season_id):
+    cutoff=stamp(f["kickoff_time"])
+    baseline=history_features(fixtures,state,season_id,cutoff)
+    clubs=[teams[f[k]]["name"] for k in ("team_h","team_a")]
+    candidates=[]
+    for (metric,kind),(value,side) in feature_values(stats,minute).items():
+        vals=baseline[(metric,kind)]
+        if len(vals)<10 or value<=0:
+            continue
+        rank=ranks(vals,value)
+        if kind=="gap" and metric!="Possession" and sum(stats[metric])<median([sum(stats[metric]),6]):
+            continue
+        if rank<0.95 and not feed.final(f):
+            continue
+        pair=stats[metric]
+        source="FPL" if metric in {"Player goals","FPL assists","Red cards"} or metric not in feed.METRICS else "match data"
+        text=f"{clubs[side]}: {metric} {pair[side]} vs {pair[1-side]} · above {round(100*rank)}% of {len(vals)} earlier fixtures ({source})."
+        candidates.append((rank,metric+":"+kind,side,str(value),text,False))
+    # Compare completed-match streak lengths with every club's historical streaks.
+    if feed.final(f):
+        for side,tid in enumerate((f["team_h"],f["team_a"])):
+            before=team_results(fixtures,tid,cutoff)
+            after=team_results(fixtures,tid,cutoff,f["id"])
+            for label,pred in PREDICATES.items():
+                value=streak(after,pred)
+                if value<2 or value==streak(before,pred):
+                    continue
+                vals=[]
+                for team in teams:
+                    hist=team_results(fixtures,team,cutoff)
+                    vals.extend(streak(hist[:i],pred) for i in range(1,len(hist)+1))
+                if len(vals)<10:
+                    continue
+                rank=ranks(vals,value)
+                text=f"{clubs[side]}: {value} consecutive league games ({label}) · above {round(100*rank)}% of {len(vals)} prior team-match streak states."
+                candidates.append((rank,"streak:"+label,side,str(value),text,True))
+    if not candidates:
+        return None
+    best=max(candidates,key=lambda r:(r[0],r[5],r[1],r[2]))
+    return {"rank":best[0],"metric":best[1],"side":best[2],"value":best[3],"text":best[4],"streak":best[5]}
+
+
+def observe(boot,fixtures,rich,state,now):
+    season_id=season(boot)
+    teams={t["id"]:t for t in boot["teams"]}
+    players={p["id"]:p for p in boot["elements"]}
+    for f in fixtures:
+        if not feed.recent(f,now) or feed.score(f) is None:
+            continue
+        group=key_for(season_id,f); meta_key="_"+group
+        prev=state.get(meta_key,{})
+        exp=stamp(f["kickoff_time"])+AGE
+        snapshot=rich.get(f["id"],{})
+        # Keep verified final data when provider is temporarily unavailable, not stale live data.
+        if not snapshot and feed.final(f) and prev.get("final"):
+            snapshot=prev.get("rich",{})
+        stats=feed.official_stats(f)
+        stats.update(snapshot.get("stats",{}))
+        minute=90 if feed.final(f) else snapshot.get("minute") or f.get("minutes")
+        minute=minute if type(minute) is int and 0<=minute<=130 else None
+        score=feed.score(f)
+        clubs=[teams[f[k]]["name"] for k in ("team_h","team_a")]
+        scoreline=f"{clubs[0]} {score[0]}–{score[1]} {clubs[1]}"
+        observed=prev.get("at",now.isoformat())
+        meta={"status":"observation","kind":"match","group":group,"gw":f["event"],"season":season_id,
+              "at":observed,"expires":exp.isoformat(),"score":score,"scoreline":scoreline,"clubs":clubs,
+              "stats":stats,"rich":snapshot,"final":feed.final(f),"minute":minute,"kickoff":f["kickoff_time"]}
+        current=set()
+        for (kind,side,pid),count in feed.counts(f).items():
+            if kind not in {"goals_scored","assists","own_goals"} or pid not in players:
+                continue
+            for ordinal in range(1,count+1):
+                ident=f"{group}:{kind}:{side}:{pid}:{ordinal}"
+                current.add(ident)
+                line=event_line(kind,players[pid],ordinal,snapshot)
+                obligation(state,ident,"event",group,f["event"],now,exp,line)
+        old_keys=set(prev.get("event_keys",[]))
+        for ident in old_keys-current:
+            row=state.get(ident,{})
+            if row.get("status") in ACTIVE:
+                row["status"]="retracted"
+            elif row.get("status")=="delivered":
+                correction=group+":correction:"+digest(ident,score)
+                obligation(state,correction,"correction",group,f["event"],now,exp,
+                           "Official FPL correction: "+row["text"]+" was removed or revised.")
+        # Never relabel old goals as new. Current FPL totals remain the authority.
+        meta["event_keys"]=sorted(current)
+        if feed.final(f):
+            obligation(state,group+":ft","ft",group,f["event"],now,exp,"FULL TIME · "+scoreline)
+            old_score=prev.get("score")
+            if prev.get("final") and old_score!=score and state.get(group+":ft",{}).get("status")=="delivered":
+                obligation(state,group+":ft-correction:"+digest(score),"correction",group,f["event"],now,exp,"Corrected full-time result · "+scoreline)
+        state[meta_key]=meta
+        if minute is not None and minute>=30:
+            fact=standout(f,stats,minute,teams,fixtures,state,season_id)
+            if fact:
+                fact_key=group+":fact"
+                old=state.get(fact_key)
+                label="UNUSUAL FACT" if fact["rank"]>=0.95 else "STANDOUT STAT"
+                if not old or old.get("status") in ACTIVE:
+                    if not old or fact["rank"]>=old.get("rank",0):
+                        obligation(state,fact_key,"fact",group,f["event"],now,exp,label+" · "+fact["text"],**{k:v for k,v in fact.items() if k!="text"})
+                elif old.get("status")=="delivered" and feed.final(f) and fact["rank"]>=0.95 and (
+                        fact["metric"],fact["side"],fact["value"])!=(old.get("metric"),old.get("side"),old.get("value")) and (
+                        fact["streak"] or fact["rank"]>old.get("rank",0)):
+                    obligation(state,group+":fact-final","fact",group,f["event"],now,exp,label+" · "+fact["text"],**{k:v for k,v in fact.items() if k!="text"})
+    # One summary for the actual number of fixtures in each completed GW.
+    by_gw=defaultdict(list)
+    for f in fixtures:
+        if type(f.get("event")) is int:
+            by_gw[f["event"]].append(f)
+    for gw,matches in by_gw.items():
+        if not matches or not all(feed.final(f) and feed.score(f) is not None and f.get("kickoff_time") for f in matches):
+            continue
+        last=max(stamp(f["kickoff_time"]) for f in matches)
+        if not timedelta(0)<=now-last<=AGE:
+            continue
+        group=f"{season_id}:gw:{gw}"
+        rows=[]; goals=Counter(); assists=Counter()
+        for f in sorted(matches,key=lambda x:(x["kickoff_time"],x["id"])):
+            meta=state.get("_"+key_for(season_id,f),{})
+            totals=feed.official_stats(f); totals.update(meta.get("stats",{}))
+            h,a=feed.score(f)
+            rows.append({"clubs":[teams[f["team_h"]]["name"],teams[f["team_a"]]["name"]],
+                         "score":[h,a],"stats":totals})
+            for (kind,side,pid),v in feed.counts(f).items():
+                if pid in players and kind in {"goals_scored","assists"}:
+                    (goals if kind=="goals_scored" else assists)[pid]+=v
+        event=next((e for e in boot["events"] if e["id"]==gw),{})
+        state["_"+group]={"status":"observation","kind":"summary","group":group,"gw":gw,
+                          "rows":rows,"at":now.isoformat(),"expires":(last+AGE).isoformat(),
+                          "goals":sum(sum(r["score"]) for r in rows),"clean_sheets":sum(r["score"].count(0) for r in rows),
+                          "top_goals":[[players[p]["web_name"],v] for p,v in goals.most_common(5)],
+                          "top_assists":[[players[p]["web_name"],v] for p,v in assists.most_common(5)],
+                          "average_points":event.get("average_entry_score") if event.get("data_checked") is True else None,
+                          "checked":event.get("data_checked") is True}
+        obligation(state,group+":summary","summary",group,gw,now,last+AGE,
+                   f"GAMEWEEK {gw} SUMMARY · {len(matches)} fixtures · {state['_'+group]['goals']} goals")
+    for row in state.values():
+        if row.get("status") in ACTIVE and not fresh(row,now):
+            row["status"]="expired"
+    return state
+
+
+def pick(state,now):
+    groups=defaultdict(list)
+    for key,row in state.items():
+        if row.get("status") in ACTIVE and fresh(row,now) and (not row.get("retry_at") or stamp(row["retry_at"])<=now):
+            groups[row["group"]].append(key)
+    if not groups:
+        return []
+    # Finish all fixture batches before the GW summary; oldest source obligations first.
+    group=min(groups,key=lambda g:(all(state[k]["kind"]=="summary" for k in groups[g]),min(state[k]["at"] for k in groups[g]),g))
+    return sorted(groups[group],key=lambda k:({"event":0,"correction":1,"ft":2,"fact":3,"summary":4}[state[k]["kind"]],k))
+
+
+def font(size,bold=False):
+    path="/usr/share/fonts/truetype/dejavu/DejaVuSans"+("-Bold" if bold else "")+".ttf"
+    return ImageFont.truetype(path,size)
+
+
+def fit(draw,text,x,y,width,size,bold=False,fill="#f5f7ff"):
+    while size>18 and draw.textlength(text,font=font(size,bold))>width:
+        size-=1
+    if draw.textlength(text,font=font(size,bold))>width:
+        raise ValueError("Text does not fit match graphic")
+    draw.text((x,y),text,font=font(size,bold),fill=fill)
+
+
+def render(state,keys,path):
+    item=state[keys[0]]; meta=state["_"+item["group"]]; gw=item["gw"]
+    summary=meta["kind"]=="summary"
+    lines=[state[k]["text"] for k in keys]
+    if summary:
+        rows=meta["rows"]; height=max(960,250+len(rows)*70+300)
+    else:
+        height=max(1000,300+len(lines)*60+len(meta["stats"])*48+100)
+    im=Image.new("RGB",(1920,height),"#101626"); d=ImageDraw.Draw(im)
+    d.rectangle((0,0,1920,18),fill="#42e8ac")
+    fit(d,f"FPL VORTEX  |  GW{gw}",65,48,1790,46,True,"#42e8ac")
+    if summary:
+        fit(d,f"GAMEWEEK SUMMARY  ·  {len(rows)} FIXTURES  ·  {meta['goals']} GOALS  ·  {meta['clean_sheets']} CLEAN SHEETS",65,120,1790,38,True)
+        labels=("POS","SH","SOT","COR","FOUL","YC","PASS","SAVE")
+        fit(d,"RESULT",65,200,600,28,True)
+        for i,label in enumerate(labels):
+            fit(d,label,690+i*145,200,140,24,True)
+        for j,row in enumerate(rows):
+            y=250+j*70; h,a=row["score"]
+            if j%2==0:d.rectangle((48,y-6,1870,y+55),fill="#192338")
+            fit(d,f"{row['clubs'][0]} {h}–{a} {row['clubs'][1]}",65,y,610,29,True)
+            for i,metric in enumerate(feed.METRICS):
+                val=row["stats"].get(metric)
+                text=f"{val[0]}:{val[1]}" if val is not None else "—"
+                fit(d,text,690+i*145,y,140,25)
+        y=260+len(rows)*70
+        for title,values in (("Goals",meta["top_goals"]),("FPL assists",meta["top_assists"])):
+            fit(d,title+": "+(", ".join(f"{n} {v}" for n,v in values) or "None"),65,y,1790,31)
+            y+=55
+        if meta["average_points"] is not None:
+            fit(d,f"Official average FPL points: {meta['average_points']}",65,y,1790,30)
+        else:
+            fit(d,"FPL points not yet officially checked.",65,y,1790,30)
+        caption=f"GW{gw} complete: {len(rows)} fixtures, {meta['goals']} goals, {meta['clean_sheets']} clean sheets. All results, available match stats and leading contributors on the board."
+    else:
+        timing="FULL TIME" if meta["final"] else (f"{meta['minute']}' snapshot" if meta["minute"] is not None else "LIVE snapshot")
+        fit(d,meta["scoreline"],65,122,1790,62,True)
+        fit(d,timing,65,210,1790,35,True,"#42e8ac")
+        y=285
+        for line in lines:
+            fit(d,line,65,y,1790,34,False); y+=60
+        for name in feed.METRICS+tuple(k for k in meta["stats"] if k not in feed.METRICS):
+            val=meta["stats"].get(name)
+            if val is None:
+                continue
+            fit(d,name,65,y,650,29)
+            fit(d,f"{val[0]}  |  {val[1]}",770,y,900,31,True)
+            y+=48
+        if len(lines)==1:
+            caption=f"{meta['scoreline']} | {lines[0]}"
+        else:
+            caption=f"{meta['scoreline']} | {timing} | {len(lines)} new match updates. Scorers, FPL assists, facts and available stats on the board."
+    fit(d,"Source: official FPL fixtures"+(" + PitchAPI where available" if any(k in feed.METRICS for k in meta.get("stats",{})) or summary else "")+"  ·  — = unavailable  ·  No estimated event minutes",65,height-68,1790,23,False,"#b8c6d8")
+    im.save(path,"PNG",optimize=True)
+    tags=f"\n#FPL #gw{gw} #PremierLeague"
+    # Weighted conservative limit; preserve complete facts in graphic.
+    while sum(2 if ord(c)>255 else 1 for c in caption+tags)>280:
+        caption=caption[:-1]
+    return caption.rstrip()+tags
+
+
+def allowed(now):
+    if not window(now):
+        return False
+    pending,times=account_receipts(LEDGER)
+    if pending or cap_reached(now,times) or any(now-t<LIVE_GAP for t in times):
+        return False
+    news=json.loads(Path("data/posted_news.json").read_text()) if Path("data/posted_news.json").exists() else {}
+    if news.get("cooldown_until") and stamp(news["cooldown_until"])>now:
+        return False
+    for path in LEDGERS:
+        if path==LEDGER:
+            continue
+        for row in read_ledger(path).values():
+            if row.get("status")=="sent" and row.get("sent_at") and now-stamp(row["sent_at"])<ROUTINE_GAP:
+                return False
+    return True
+
+
+async def finish(client,state,batch,save,result=None):
+    row=state[batch]
+    if not row.get("buffer_id"):
+        raise BufferError("Ambiguous live-match reservation: reconcile before resending")
+    result=result if result is not None else await client.fetch(row["buffer_id"])
+    link=receipt(result)
+    if not link:
+        print("Live match receipt pending; no duplicate submission.")
+        return False
+    row.update(status="sent",sent_at=now_utc().isoformat(),x_url=link.url)
+    for k in row["items"]:
+        state[k]["status"]="delivered"
+        state[k]["batch"]=batch
+    save(state)
+    print("Confirmed live match post:",link.url)
+    return True
+
+
+async def publish(state,client,save=checkpoint,guard=allowed,clock=now_utc):
+    pending=[k for k,row in state.items() if row.get("status") in PENDING]
+    if pending:
+        if len(pending)!=1:
+            raise BufferError("Multiple unresolved match receipts")
+        await client.verify_account()
+        return await finish(client,state,pending[0],save)
+    now=clock()
+    if not guard(now):
+        return False
+    keys=pick(state,now)
+    if not keys:
+        return False
+    # No new external mutation before a durable reservation.
+    await client.verify_account()
+    with tempfile.TemporaryDirectory() as td:
+        path=Path(td)/"live-match.png"
+        caption=render(state,keys,path)
+        with Image.open(path) as image:
+            image.verify()
+        asset=await client.upload_media(path)
+        if not guard(clock()) or not all(fresh(state[k],clock()) for k in keys):
+            return False
+        batch="_batch:"+digest(keys)
+        if batch in state and state[batch].get("status")!="rejected":
+            raise BufferError("Live match batch already reserved")
+        row=state[batch]={"status":"reserved","kind":"receipt","items":keys,"at":clock().isoformat()}
+        save(state)
+        if not guard(clock()) or not all(fresh(state[k],clock()) for k in keys):
+            row["status"]="rejected"; save(state); return False
+        try:
+            result=await client.submit(caption,asset)
+        except BufferRejected:
+            row["status"]="rejected"
+            for k in keys:
+                state[k].update(status="retry",retry_at=(clock()+timedelta(minutes=30)).isoformat())
+            save(state)
+            raise
+        row.update(status="awaiting",buffer_id=result["id"])
+        save(state)
+        return await finish(client,state,batch,save,result)
+
+
+def collect():
+    state=read_ledger(LEDGER)
+    boot,fixtures=feed.official()
+    now=now_utc()
+    teams={t["id"]:t for t in boot["teams"]}
+    key=os.getenv("PITCHAPI_API_KEY","").strip()
+    # Reuse final snapshots rather than repeatedly request finished matches.
+    targets=[f for f in fixtures if feed.recent(f,now) and not (
+        feed.final(f) and state.get("_"+key_for(season(boot),f),{}).get("final") and
+        len(state.get("_"+key_for(season(boot),f),{}).get("rich",{}).get("stats",{}))>=len(feed.METRICS))]
+    richer=feed.enrich(targets,teams,now,key)
+    observe(boot,fixtures,richer,state,now_utc())
+    checkpoint(state)
+    print(f"Live fixture queue: {sum(r.get('status') in ACTIVE for r in state.values())} eligible/awaiting retry; source coverage {len(richer)} enriched.")
+
+
+if __name__=="__main__":
+    parser=argparse.ArgumentParser()
+    parser.add_argument("action",choices=("collect","publish"))
+    args=parser.parse_args()
+    if args.action=="collect":
+        collect()
+    else:
+        state=read_ledger(LEDGER)
+        if backlog(state,now_utc()) or any(r.get("status") in PENDING for r in state.values()):
+            asyncio.run(publish(state,BufferX(os.getenv("BUFFER_X_API_KEY"))))
