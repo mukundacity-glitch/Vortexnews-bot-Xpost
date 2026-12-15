@@ -103,10 +103,10 @@ def cap_reached(now, times, daily=DAILY, hourly=2):
 
 def live_backlog(now=None):
     now = now or datetime.now(timezone.utc)
-    return any(row.get("status") in {"queued", "retry"} and row.get("at") and row.get("expires")
-               and timedelta(0) <= now - stamp(row["at"]) <= timedelta(hours=24)
-               and now <= stamp(row["expires"])
-               for row in read_ledger(LIVE_LEDGER).values())
+    # Only a publishable batch may hold routine content. A capped or waiting
+    # fixture must not starve the separate league-wide gameweek summary.
+    from src.live_matches import pick_batch
+    return bool(pick_batch(read_ledger(LIVE_LEDGER),now))
 
 
 def digest_hold(now):
