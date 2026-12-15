@@ -221,7 +221,7 @@ def reserved(now,state,kind=None):
     # a source or individual digest remains blocked. Delayed plans still get
     # first consideration at each tick, until their freshness window closes.
     return window(now) and any(valid(plan,now,state,GAP) and now<stamp(plan["start"])+timedelta(minutes=60)
-                              for name,plan in state.get("_plans",{}).get("items",{}).values() if kind is None or name==kind)
+                              for name,plan in state.get("_plans",{}).get("items",{}).items() if kind is None or name==kind)
 
 
 def guard(now,state,plan):
