@@ -186,7 +186,7 @@ async def reconcile(client,row,state,save=checkpoint,result=None):
 
 
 async def send(client,key,report,raw,caption,state,save=checkpoint,guard=routine_send_allowed):
-    if not guard(LEDGER):
+    if state.get(key,{}).get("status") in {"sent","reserved","awaiting","needs_review"} or not guard(LEDGER):
         return False
     with tempfile.TemporaryDirectory() as td:
         path=Path(td)/"report.png"

@@ -51,7 +51,7 @@ def test_filters_rumours_stale_future_and_non_league_records():
     rows = [
         row(isRumor=True), row(isConfirmed=False), row(status="medical"),
         row(contractExtension=True), row(toClubId=998),
-        row(transferDate=(NOW - timedelta(hours=37)).isoformat()),
+        row(transferDate=(NOW - timedelta(hours=25)).isoformat()),
         row(transferDate=(NOW + timedelta(minutes=1)).isoformat()),
     ]
     assert fm.parse_confirmed(page(rows), NOW) == []
@@ -121,3 +121,13 @@ def test_fotmob_failures_do_not_turn_into_posts(monkeypatch):
     data = {}
     assert not asyncio.run(main.scrape(data, fpl={"teams": [], "elements": []}, verification_runtime=rt))
     assert data["last_read_health"]["feeds_failed"] == 1
+
+
+def test_confirmed_queue_survives_poll_and_expires():
+    from src import fotmob_confirmed as f
+    ledger={}
+    move=f.ConfirmedMove("fotmob47-test","Player","A","B","Loan",NOW)
+    f.remember_confirmed(ledger,[move])
+    assert f.queued_confirmed(ledger,NOW+timedelta(hours=1))==[move]
+    assert f.queued_confirmed(ledger,NOW+timedelta(hours=25))==[]
+    assert ledger["confirmed_move_queue"]=={}

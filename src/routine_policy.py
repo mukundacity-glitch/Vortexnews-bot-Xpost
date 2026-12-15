@@ -67,7 +67,10 @@ def read_ledger(path):
 
 
 def account_receipts(exclude=None):
-    news = read_ledger("data/posted_news.json")
+    p = Path("data/posted_news.json")
+    news = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+    if not isinstance(news, dict) or not isinstance(news.get("stories", {}), dict):
+        raise ValueError("Malformed news receipt ledger")
     pending = bool(news.get("buffer_x_pending")) if exclude != "news" else False
     times = [stamp(r["last_updated"]) for r in news.get("stories", {}).values()
              if r.get("x_post_id") and r.get("last_updated")]
@@ -97,3 +100,18 @@ def routine_send_allowed(exclude=None):
     pending, times = account_receipts(exclude)
     return (not pending and not cap_reached(now, times)
             and not any(now-t < GAP for t in times) and routine_allowed(now))
+
+
+def news_hold(now):
+    if not window(now):
+        return "outside_posting_window"
+    pending,times=account_receipts("news")
+    if pending:
+        return "routine_receipt_pending"
+    if cap_reached(now,times):
+        return "account_posting_cap"
+    for path in LEDGERS:
+        for row in read_ledger(path).values():
+            if row.get("status")=="sent" and row.get("sent_at") and now-stamp(row["sent_at"])<GAP:
+                return "routine_posting_gap"
+    return None

@@ -1814,7 +1814,16 @@ def _save_confirmed_buffer_post(item, data, delivery):
     print(f"[BUFFER-X] Confirmed on X: {delivery.url}")
 
 
+def _scheduled_news_hold():
+    if os.getenv("ENFORCE_X_WINDOW") == "true":
+        from src.routine_policy import news_hold
+        return news_hold(datetime.now(timezone.utc))
+    return None
+
+
 async def _submit_buffer_x(client, caption, image, item, data):
+    if _scheduled_news_hold():
+        return False
     asset = await client.upload_media(image, media_type="image/png")
     if item.get("_direct_fpl") and not official_news.fresh(item.get("created_at"), datetime.now(timezone.utc)):
         print("  POST BLOCKED (official update expired before Buffer submission)")
@@ -1822,11 +1831,13 @@ async def _submit_buffer_x(client, caption, image, item, data):
     if item.get("_fotmob_confirmed") and _fotmob_move(item) is None:
         print("  POST BLOCKED (confirmed move expired before Buffer submission)")
         return False
+    if _scheduled_news_hold():
+        return False
     pending = {"item": dict(item), "canary": os.getenv("BUFFER_X_MODE") == "canary"}
     data["buffer_x_pending"] = pending
     checkpoint_news_receipt(data)
     # The durable checkpoint may itself take time.
-    if ((item.get("_direct_fpl") and not official_news.fresh(item.get("created_at"), datetime.now(timezone.utc)))
+    if (_scheduled_news_hold() or (item.get("_direct_fpl") and not official_news.fresh(item.get("created_at"), datetime.now(timezone.utc)))
             or (item.get("_fotmob_confirmed") and _fotmob_move(item) is None)):
         data.pop("buffer_x_pending", None)
         checkpoint_news_receipt(data)
@@ -2556,12 +2567,13 @@ async def scrape(data, fpl=None, verification_runtime=None):
             print(f"  [FOTMOB] No transfer drafts this run: {type(exc).__name__}.")
         else:
             health["feeds_succeeded"] += 1
-            for move in moves:
-                if not official_news.move_duplicate(move, data, datetime.now(timezone.utc)):
-                    _LIVE_FOTMOB_MOVES[move.key] = move
-                    ready.append(_fotmob_item(move))
+            fotmob_confirmed.remember_confirmed(data, moves)
             health["pipeline"]["items_by_source"][fotmob_confirmed.SOURCE_ID] = len(moves)
-            print(f"  [FOTMOB] {len(_LIVE_FOTMOB_MOVES)} fresh confirmed move(s).")
+        for move in fotmob_confirmed.queued_confirmed(data, datetime.now(timezone.utc)):
+            if not official_news.move_duplicate(move, data, datetime.now(timezone.utc)):
+                _LIVE_FOTMOB_MOVES[move.key] = move
+                ready.append(_fotmob_item(move))
+        print(f"  [FOTMOB] {len(_LIVE_FOTMOB_MOVES)} fresh confirmed move(s), including queued source receipts.")
         health["fail_ratio"] = health["feeds_failed"] / health["feeds_total"]
         health["pipeline"]["ready_count"] = len(ready)
 
@@ -3171,6 +3183,10 @@ async def main(post: bool = True):
         # The shared workflow has already offered the oldest due FDR slot a turn.
         # Continue collecting/rendering news, but do not send over an unresolved
         # FDR receipt or a validated edition reserving the next shared gap.
+        if buffer_enabled and _scheduled_news_hold():
+            status["no_post_reason"] = _scheduled_news_hold()
+            print(f"[BUFFER-X] {status['no_post_reason']}; eligible news retained for the next poll.")
+            return
         if buffer_enabled and os.getenv("FDR_NEWS_HOLD_FILE"):
             from src.fdr_x import load_state as load_fdr_state
             from src.publishing_schedule import news_hold_reason

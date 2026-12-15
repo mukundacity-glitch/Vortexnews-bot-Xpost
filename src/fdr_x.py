@@ -21,6 +21,7 @@ from PIL import Image
 
 from src.buffer_x import BufferError, BufferRejected, BufferX, CHANNEL, receipt
 from src.fdr_editorial import render as render_caption, current_gw
+from src.routine_policy import routine_allowed, routine_send_allowed, routine_gap
 
 ET = ZoneInfo("America/New_York")
 SOURCE = "mukundacity-glitch/FPL-VORTEX-YOUTUBE-POST"
@@ -256,17 +257,25 @@ async def reconcile(client, row, state, post=None, save=checkpoint):
     return True
 
 
-async def publish(client, key, board, raw, caption, run_id, artifact_id, state, save=checkpoint):
+async def publish(client, key, board, raw, caption, run_id, artifact_id, state, save=checkpoint, guard=None):
     if key in state and state[key]["status"] != "retry":
+        return
+    if guard is not None and not guard():
         return
     attempts = state.get(key, {}).get("attempts", 0) + 1
     with tempfile.TemporaryDirectory() as temp:
         path = Path(temp) / "board.png"
         path.write_bytes(raw)
         asset = await client.upload_media(path)
+        if guard is not None and not guard():
+            return
         row = state[key] = {"status": "reserved", "board": board, "source_run": run_id,
                             "artifact_id": artifact_id, "graphic_sha256": _sha(raw), "attempts": attempts}
         save(state)
+        if guard is not None and not guard():
+            row.update(status="retry", retry_at=datetime.now(timezone.utc).isoformat())
+            save(state)
+            return
         try:
             post = await client.submit(caption, asset)
         except BufferRejected:
@@ -299,6 +308,9 @@ async def main(preview=False):
         await client.verify_account()
         await reconcile(client, pending[0], state)
         return
+    if not routine_allowed(now):
+        print("Routine FDR deferred by matchday/window guard.")
+        return
     ready, expired = recovery_slots(now, state)
     if expired:
         for key, board in expired:
@@ -324,7 +336,7 @@ async def main(preview=False):
             except (ValueError, KeyError, TypeError) as exc:
                 print(f"::warning::FDR slot {key} remains due ({type(exc).__name__}); checking other slots")
                 continue
-            if recent_publication(datetime.now(timezone.utc), state, news):
+            if recent_publication(datetime.now(timezone.utc), state, news) or routine_gap(datetime.now(timezone.utc), exclude=str(LEDGER)):
                 # Only a validated current board may reserve the next shared posting gap.
                 hold = os.getenv("FDR_NEWS_HOLD_FILE")
                 if hold:
@@ -333,7 +345,8 @@ async def main(preview=False):
                 return
             client = BufferX(os.getenv("BUFFER_X_API_KEY"))
             await client.verify_account()
-            await publish(client, key, board, raw, caption, run_id, artifact_id, state)
+            await publish(client, key, board, raw, caption, run_id, artifact_id, state,
+                          guard=lambda: routine_send_allowed(str(LEDGER)))
             return
     raise ValueError("No due FDR edition has valid current evidence; all remain eligible for recovery")
 

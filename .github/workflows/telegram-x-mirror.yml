@@ -9,7 +9,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   publish-verified-editions:
-    if: github.ref == 'refs/heads/main' && vars.X_MIRROR_START_AT != ''
+    if: github.ref == 'refs/heads/main' && vars.X_MIRROR_START_AT != '' && vars.BOT_PAUSED != 'true' && vars.ENABLE_AUTOPOST != 'false' && vars.DRY_RUN != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     permissions:

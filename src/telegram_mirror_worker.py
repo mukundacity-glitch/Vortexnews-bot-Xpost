@@ -128,7 +128,7 @@ async def finish(client, row, state, save=checkpoint, result=None):
     if link is None:
         print("Buffer has the post, but no verified X permalink yet.")
         return False
-    row.update(status="sent", x_url=link.url)
+    row.update(status="sent", x_url=link.url, sent_at=datetime.now(timezone.utc).isoformat())
     save(state)
     print(f"Verified Telegram edition {row['edition']}/32 on X: {link.url}")
     return True
@@ -173,6 +173,10 @@ async def main():
         await finish(client, pending[0], state)
         return
     now = datetime.now(timezone.utc)
+    from src.routine_policy import routine_send_allowed
+    if not routine_send_allowed(str(LEDGER)):
+        print("Manual X mirror deferred by matchday/window/pacing policy.")
+        return
     found = await asyncio.to_thread(inbox, token, now, max(start, CUTOVER))
     ready = [p for p in found if p.dedup_key not in state]
     if not ready:
@@ -180,10 +184,8 @@ async def main():
         return
     client = BufferX(os.environ.get("BUFFER_X_API_KEY"))
     await client.verify_account()
-    cap = 3 if any(r.get("status") == "sent" for r in state.values()) else 1
-    for ed in ready[:cap]:
-        if not await publish(client, ed, state):
-            break
+    if routine_send_allowed(str(LEDGER)):
+        await publish(client, ready[0], state)
 
 
 if __name__ == "__main__":

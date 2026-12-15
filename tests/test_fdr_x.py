@@ -140,6 +140,8 @@ def test_valid_due_board_reserves_news_gap_but_invalid_board_does_not(monkeypatc
     hold = tmp_path / "hold"
     monkeypatch.setenv("FDR_NEWS_HOLD_FILE", str(hold))
     monkeypatch.setattr(f, "load_state", lambda: {})
+    monkeypatch.setattr(f, "routine_allowed", lambda *args: True)
+    monkeypatch.setattr(f, "routine_gap", lambda *args, **kwargs: False)
     monkeypatch.setattr(f, "recovery_slots", lambda *args: ([("slot", "05")], []))
     monkeypatch.setattr(f, "download_latest", lambda *args: (1, 2))
     monkeypatch.setattr(f, "recent_publication", lambda *args: True)
