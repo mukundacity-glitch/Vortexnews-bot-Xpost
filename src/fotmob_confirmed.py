@@ -40,23 +40,20 @@ class ConfirmedMove:
         return timedelta(0) <= now - self.published <= (timedelta(hours=24) if self.source_id == "official.fpl" else AGE)
 
     def caption(self) -> str:
+        from src.editorial_copy import compose
+        tags=["#FPL","#PremierLeague","#Transfers"]
         if self.kind == "Contract extension":
-            body = f"{self.name}: confirmed contract extension with {self.destination}."
+            fact=f"{self.name}: confirmed contract extension with {self.destination}."
             if self.term:
-                body += f" {self.term}."
-            return body + "\nSource: FotMob Confirmed\n#FPL #PremierLeague #Transfers"
+                fact+=f" {self.term}."
+            return compose(fact,"A new deal alone doesn't change expected FPL minutes. (FotMob Confirmed)",tags)
         if self.source_id == "official.fpl":
-            return (f"{self.name}: {self.origin} → {self.destination}. FPL club registration updated; deal terms not disclosed."
-                    "\nSource: FPL API\n#FPL #PremierLeague #Transfers")
-        body = f"{self.name}: {self.origin} → {self.destination} ({self.kind.lower()})"
-        if self.fee:
-            body += f" • {self.fee}"
-        if self.term:
-            body += f" • {self.term}"
-        footer = "\nSource: FotMob Confirmed\n#FPL #PremierLeague #Transfers"
-        if len(body + footer) > 280:
-            body = f"{self.name}: {self.origin} → {self.destination} ({self.kind.lower()})"
-        return body + footer
+            fact=f"{self.name}: {self.origin} → {self.destination}. FPL club registration updated; deal terms not disclosed."
+            return compose(fact,"Check his new role and price before buying. (FPL API)",tags)
+        fact=f"{self.name}: {self.origin} → {self.destination} ({self.kind.lower()})."
+        extras=" ".join(v for v in (self.fee,self.term) if v)
+        fact+=" (FotMob Confirmed)"
+        return compose(fact,"Wait for evidence of a starting role before spending a transfer.",tags,[extras+"."] if extras else ())
 
     def facts(self) -> dict:
         if self.kind == "Contract extension":

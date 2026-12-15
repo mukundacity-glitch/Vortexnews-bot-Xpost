@@ -7,7 +7,7 @@ import requests
 
 ET = ZoneInfo("America/New_York")
 FIXTURES = "https://fantasy.premierleague.com/api/fixtures/"
-GAP = timedelta(minutes=30)
+from src.account_safety import GAP, DAILY, WEEKLY, hold as budget_hold
 LIVE_LEDGER = "data/live_match_receipts.json"
 LEDGERS = ("data/fdr_x_receipts.json", "data/xg8_receipts.json", "data/telegram_x_mirror.json", LIVE_LEDGER)
 
@@ -90,10 +90,12 @@ def routine_gap(now, exclude=None):
     return pending or any(now - t < GAP for t in times)
 
 
-def cap_reached(now, times, daily=16, hourly=4):
+def cap_reached(now, times, daily=DAILY, hourly=2):
     today = now.astimezone(ET).date()
     return (sum(t.astimezone(ET).date() == today for t in times) >= daily
-            or sum(timedelta(0) <= now-t < timedelta(hours=1) for t in times) >= hourly)
+            or sum(timedelta(0) <= now-t < timedelta(hours=24) for t in times) >= daily
+            or sum(timedelta(0) <= now-t < timedelta(hours=1) for t in times) >= hourly
+            or sum(timedelta(0) <= now-t < timedelta(days=7) for t in times) >= WEEKLY)
 
 
 def live_backlog(now=None):
@@ -108,7 +110,7 @@ def routine_send_allowed(exclude=None):
     now = datetime.now(timezone.utc)
     pending, times = account_receipts(exclude)
     return (not pending and not cap_reached(now, times)
-            and not any(now-t < GAP for t in times) and not live_backlog(now) and routine_allowed(now))
+            and not budget_hold(now,times) and not live_backlog(now) and routine_allowed(now))
 
 
 def news_hold(now):
@@ -119,9 +121,4 @@ def news_hold(now):
         return "routine_receipt_pending"
     if cap_reached(now,times):
         return "account_posting_cap"
-    for path in LEDGERS:
-        for row in read_ledger(path).values():
-            gap = timedelta(minutes=5) if path == LIVE_LEDGER else GAP
-            if row.get("status")=="sent" and row.get("sent_at") and now-stamp(row["sent_at"])<gap:
-                return "live_posting_gap" if path == LIVE_LEDGER else "routine_posting_gap"
-    return None
+    return budget_hold(now,times)

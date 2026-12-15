@@ -10,6 +10,7 @@ import json
 import os
 from datetime import datetime, timedelta
 from pathlib import Path
+from src.account_safety import GAP
 
 
 def effective_buffer_mode(configured: str, state: dict) -> str:
@@ -35,7 +36,7 @@ def news_hold_reason(fdr_state: dict, now: datetime, *, reserved_gap: bool = Fal
             sent = datetime.fromisoformat(row["sent_at"].replace("Z", "+00:00"))
             if sent.tzinfo is None:
                 raise ValueError("FDR receipt timestamp lacks timezone")
-            if now - sent < timedelta(minutes=30):
+            if now - sent < GAP:
                 return "fdr_posting_gap"
     return None
 

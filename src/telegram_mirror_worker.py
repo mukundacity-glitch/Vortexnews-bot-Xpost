@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 
 import requests
 
-from src.buffer_x import CHANNEL, BufferError, BufferRejected, BufferX, receipt
+from src.buffer_x import CHANNEL, BufferError, BufferRejected, BufferX, receipt, BufferDeferred
 from src.telegram_mirror import MAX_ARCHIVE, preview
 
 REPO = "mukundacity-glitch/Telegram-Bot"
@@ -147,6 +147,11 @@ async def publish(client, item, state, save=checkpoint):
         save(state)
         try:
             post = await client.submit(item.caption, ids)
+        except BufferDeferred as exc:
+            state.pop(item.dedup_key,None)
+            save(state)
+            print(f"[X POLICY] Mirror edition deferred: {exc}")
+            return False
         except BufferRejected:
             row["status"] = "failed"
             save(state)

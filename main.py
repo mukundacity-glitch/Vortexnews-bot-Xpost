@@ -28,7 +28,7 @@ from src import direction as _direction
 from src.verifier import reset_x_search_health, x_search_health
 from src.rejection_log import log_rejection
 from src.x_delivery import UnconfirmedPostError, create_tweet_confirmed
-from src.buffer_x import BufferX, BufferError, BufferRejected, NOT_BEFORE as BUFFER_X_CUTOFF
+from src.buffer_x import BufferX, BufferError, BufferRejected, BufferDeferred, NOT_BEFORE as BUFFER_X_CUTOFF
 from src.buffer_x import receipt as buffer_x_receipt
 from src.availability_receipts import published_updates, update_id
 from src import fotmob_confirmed, official_news
@@ -1843,7 +1843,12 @@ async def _submit_buffer_x(client, caption, image, item, data):
         checkpoint_news_receipt(data)
         return False
     try:
-        post = await client.submit(caption, asset)
+        post = await client.submit(caption, asset, expires_at=official_news.parse_stamp(item.get("created_at"))+timedelta(hours=24)) if os.getenv("X_ACCOUNT_POLICY_REQUIRED")=="true" and official_news.parse_stamp(item.get("created_at")) else await client.submit(caption, asset)
+    except BufferDeferred as exc:
+        data.pop("buffer_x_pending", None)
+        checkpoint_news_receipt(data)
+        print(f"[X POLICY] News retained while eligible: {exc}")
+        return False
     except BufferRejected:
         data.pop("buffer_x_pending", None)
         checkpoint_news_receipt(data)
@@ -2714,17 +2719,14 @@ async def build_draft(item, data, fpl):
 # Local/manual runs default to draft-only; the scheduled GitHub workflow can
 # opt into live posting through environment variables. --draft-only always wins.
 #
-# Policy: NEVER getting flagged is the priority. Posts go out one at a time,
-# spaced by human-like jitter (the real anti-flag mechanism). Highest-value
-# PLAYER news posts first (see EVENT_PRIORITY). Per-run and per-hour caps
-# defer overflow items to the next run rather than bursting. If X flags us,
-# the cooldown engages and blocks all posting until the back-off window clears.
+# Policy: comply with X's published rules. The production account gate uses
+# a durable minimum gap, rolling caps and provider backoff. No evasion or
+# claim of guaranteed protection from enforcement.
 # Any cap set to 0 or a negative number means "unlimited".
 ENABLE_AUTOPOST = ((os.getenv("ENABLE_AUTOPOST") or "false").strip().lower() == "true")
 MAX_POSTS_PER_RUN = _env_int("MAX_POSTS_PER_RUN", 10)
 MAX_POSTS_PER_HOUR = _env_int("MAX_POSTS_PER_HOUR", 12)
-# Random human-like pause before each post. THIS is the anti-flag mechanism —
-# it spaces posts out so they never go as a burst. (min, max) seconds.
+# Optional local processing delay; production uses the shared durable account gap.
 POST_JITTER_RANGE_S = (
     _env_int("POST_JITTER_MIN_S", 60),
     _env_int("POST_JITTER_MAX_S", 150),
@@ -3327,8 +3329,9 @@ async def main(post: bool = True):
                 break
 
             jitter = random.randint(*POST_JITTER_RANGE_S)
-            print(f"  [PACING] waiting {jitter}s before posting (anti-spam jitter)…")
-            await asyncio.sleep(jitter)
+            if jitter:
+                print(f"  [PACING] processing delay {jitter}s")
+                await asyncio.sleep(jitter)
 
             try:
                 if await post_item(post_client, item, data):

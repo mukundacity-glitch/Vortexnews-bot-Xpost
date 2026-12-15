@@ -152,6 +152,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           FDR_ARTIFACT_READER: ${{ secrets.FDR_ARTIFACT_READER }}
           BUFFER_X_API_KEY: ${{ secrets.BUFFER_X_API_KEY }}
+          X_ACCOUNT_POLICY_REQUIRED: 'true'
           FDR_NEWS_HOLD_FILE: ${{ runner.temp }}/fdr-news-hold
         run: python -u -m src.fdr_x
 
@@ -160,6 +161,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           BUFFER_X_API_KEY: ${{ secrets.BUFFER_X_API_KEY }}
+          X_ACCOUNT_POLICY_REQUIRED: 'true'
           FDR_NEWS_HOLD_FILE: ${{ runner.temp }}/fdr-news-hold
         run: python -u -m src.weekly_xg publish
 
@@ -167,6 +169,7 @@ jobs:
         if: ${{ !cancelled() && github.event_name == 'schedule' && steps.test_gate.outcome == 'success' && steps.rollout.outcome == 'success' && steps.rollout.outputs.mode == 'live' && vars.ENABLE_AUTOPOST != 'false' && vars.DRY_RUN != 'true' && vars.VERIFICATION_RECOVERY_COMPLETE == 'true' && github.ref == 'refs/heads/main' }}
         env:
           BUFFER_X_API_KEY: ${{ secrets.BUFFER_X_API_KEY }}
+          X_ACCOUNT_POLICY_REQUIRED: 'true'
         timeout-minutes: 5
         run: python -u -m src.live_matches priority
 
@@ -180,6 +183,7 @@ jobs:
           NEWS_DURABLE_RECEIPTS: 'true'
           ENFORCE_X_WINDOW: 'true'
           BUFFER_X_API_KEY: ${{ secrets.BUFFER_X_API_KEY }}
+          X_ACCOUNT_POLICY_REQUIRED: 'true'
           BUFFER_X_MODE: ${{ steps.rollout.outputs.mode }}
           FDR_NEWS_HOLD_FILE: ${{ runner.temp }}/fdr-news-hold
           ENABLE_AUTOPOST: ${{ vars.ENABLE_AUTOPOST != 'false' && (steps.rollout.outputs.mode == 'live' || (steps.rollout.outputs.mode == 'canary' && github.event_name == 'workflow_dispatch')) && 'true' || 'false' }}
@@ -189,19 +193,20 @@ jobs:
           LIVE_EVENT_SCOPE: injury,suspension
           FOTMOB_CONFIRMED_TRANSFERS: 'true'
           SAVE_DRAFTS_TO_DISK: false
-          MAX_POSTS_PER_RUN: ${{ steps.rollout.outputs.mode == 'live' && 2 || 1 }}
-          MAX_POSTS_PER_HOUR: 4
-          DAILY_POST_LIMIT: 16
-          POST_JITTER_MIN_S: 90
-          POST_JITTER_MAX_S: 240
-          COOLDOWN_FLAGGED_MIN: 180
-          COOLDOWN_RATELIMIT_MIN: 30
+          MAX_POSTS_PER_RUN: 1
+          MAX_POSTS_PER_HOUR: 2
+          DAILY_POST_LIMIT: 6
+          POST_JITTER_MIN_S: 0
+          POST_JITTER_MAX_S: 0
+          COOLDOWN_FLAGGED_MIN: 1440
+          COOLDOWN_RATELIMIT_MIN: 360
         run: python -u main.py
 
       - name: Deliver one fresh match batch after immediate news
         if: ${{ !cancelled() && github.event_name == 'schedule' && steps.test_gate.outcome == 'success' && steps.rollout.outputs.mode == 'live' && vars.ENABLE_AUTOPOST != 'false' && vars.DRY_RUN != 'true' && vars.VERIFICATION_RECOVERY_COMPLETE == 'true' && github.ref == 'refs/heads/main' }}
         env:
           BUFFER_X_API_KEY: ${{ secrets.BUFFER_X_API_KEY }}
+          X_ACCOUNT_POLICY_REQUIRED: 'true'
         timeout-minutes: 5
         run: python -u -m src.live_matches publish
 

@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 
 import requests
 from PIL import Image
-from src.buffer_x import BufferX, BufferRejected, BufferError, CHANNEL, receipt
+from src.buffer_x import BufferX, BufferRejected, BufferDeferred, BufferError, CHANNEL, receipt
 from src.routine_policy import ET, stamp, routine_allowed, routine_send_allowed, read_ledger, routine_gap, live_backlog
 from src.xg8_notebook import REPORTS, SOURCE_SHA256, sha
 
@@ -203,6 +203,11 @@ async def send(client,key,report,raw,caption,state,save=checkpoint,guard=routine
             return False
         try:
             result=await client.submit(caption,media)
+        except BufferDeferred as exc:
+            row.update(status="retry",attempts=attempts-1,reason=str(exc),retry_at=(datetime.now(timezone.utc)+timedelta(minutes=45)).isoformat())
+            save(state)
+            print(f"[X POLICY] Weekly report retained: {exc}")
+            return False
         except BufferRejected:
             row.update(status="retry",retry_at=(datetime.now(timezone.utc)+timedelta(hours=1)).isoformat())
             save(state)

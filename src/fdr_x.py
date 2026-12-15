@@ -19,7 +19,7 @@ from zoneinfo import ZoneInfo
 import requests
 from PIL import Image
 
-from src.buffer_x import BufferError, BufferRejected, BufferX, CHANNEL, receipt
+from src.buffer_x import BufferError, BufferRejected, BufferDeferred, BufferX, CHANNEL, receipt
 from src.fdr_editorial import render as render_caption, current_gw
 from src.routine_policy import routine_allowed, routine_send_allowed, routine_gap, live_backlog
 
@@ -30,7 +30,7 @@ BOARDS = {"03": "03-all-competitions", "04": "04-pl-six-gw", "05": "05-market-in
 LEDGER = Path("data/fdr_x_receipts.json")
 MAX_ZIP = 180_000_000
 START_DATE = datetime(2026, 12, 16).date()  # earliest approved schedule, no pre-activation backfill
-MIN_GAP = timedelta(minutes=30)
+from src.account_safety import GAP as MIN_GAP
 
 
 def due_slot(now):
@@ -278,6 +278,12 @@ async def publish(client, key, board, raw, caption, run_id, artifact_id, state, 
             return
         try:
             post = await client.submit(caption, asset)
+        except BufferDeferred as exc:
+            row.update(status="retry", attempts=attempts-1, reason=str(exc),
+                       retry_at=(datetime.now(timezone.utc)+MIN_GAP).isoformat())
+            save(state)
+            print(f"[X POLICY] FDR retained: {exc}")
+            return
         except BufferRejected:
             row.update(status="retry" if attempts < 3 else "rejected",
                        retry_at=(datetime.now(timezone.utc) + timedelta(minutes=30)).isoformat())
