@@ -11,7 +11,8 @@ FIXTURES = "https://fantasy.premierleague.com/api/fixtures/"
 from src.account_safety import GAP, DAILY, WEEKLY, hold as budget_hold
 LIVE_LEDGER = "data/live_match_receipts.json"
 AVAILABILITY_LEDGER = "data/daily_availability_receipts.json"
-LEDGERS = ("data/fdr_x_receipts.json", "data/xg8_receipts.json", "data/telegram_x_mirror.json", LIVE_LEDGER, AVAILABILITY_LEDGER)
+DIGEST_LEDGER = "data/conditional_digest_receipts.json"
+LEDGERS = ("data/fdr_x_receipts.json", "data/xg8_receipts.json", "data/telegram_x_mirror.json", LIVE_LEDGER, AVAILABILITY_LEDGER, DIGEST_LEDGER)
 
 
 def stamp(value):
@@ -108,6 +109,13 @@ def live_backlog(now=None):
                for row in read_ledger(LIVE_LEDGER).values())
 
 
+def digest_hold(now):
+    if os.getenv("CONDITIONAL_DIGESTS_ONLY")!="true":
+        return False
+    from src.conditional_digests import reserved
+    return reserved(now,read_ledger(DIGEST_LEDGER))
+
+
 def availability_hold(now):
     if os.getenv("DAILY_AVAILABILITY_ONLY")!="true":
         return False
@@ -119,10 +127,12 @@ def routine_send_allowed(exclude=None):
     now = datetime.now(timezone.utc)
     pending, times = account_receipts(exclude)
     return (not pending and not cap_reached(now, times)
-            and not budget_hold(now,times) and not availability_hold(now) and not live_backlog(now) and routine_allowed(now))
+            and not budget_hold(now,times) and not availability_hold(now) and not digest_hold(now) and not live_backlog(now) and routine_allowed(now))
 
 
 def news_hold(now):
+    if digest_hold(now):
+        return "conditional_digest_reserved_slot"
     if availability_hold(now):
         return "daily_availability_reserved_slot"
     if not window(now):
