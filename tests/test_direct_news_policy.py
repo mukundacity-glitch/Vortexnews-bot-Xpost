@@ -123,3 +123,18 @@ def test_stale_note_not_quoted_on_fresh_structured_transition():
     updated,=n.observe(p,data,at)
     assert updated["source_at"]==at.isoformat()
     assert "Old injury note" not in updated["news"] and "75%" in updated["news"]
+
+
+def test_buffer_submit_cannot_run_without_durable_checkpoint(monkeypatch):
+    from unittest.mock import AsyncMock, Mock
+    client=Mock()
+    client.upload_media=AsyncMock(return_value="asset")
+    client.submit=AsyncMock()
+    data={}
+    def unavailable(_data):
+        raise main.XBackoffError("receipt_checkpoint_failed","git unavailable")
+    monkeypatch.setattr(main,"checkpoint_news_receipt",unavailable)
+    import pytest
+    with pytest.raises(main.XBackoffError,match="receipt_checkpoint_failed"):
+        asyncio.run(main._submit_buffer_x(client,"test","image.png",{"key":"test"},data))
+    client.submit.assert_not_awaited()

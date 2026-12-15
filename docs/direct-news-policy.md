@@ -6,3 +6,5 @@ FotMob Confirmed is an independent source for completed transfers, loans and exp
 
 Existing platform authentication, current source provenance, receipt integrity, duplicate suppression, rendering QA and account safety limits remain. Other verification workflows and the FDR PR are unchanged.
 A genuine later recurrence has its own transition identity and timestamp; polling the same state or resetting its source timestamp does not generate another post. The direct captions show the observed source time, and recovered availability is rendered with AVAILABLE rather than an injury/suspension stamp.
+
+Production Buffer submissions persist the write-ahead reservation to main before creation and persist the Buffer ID and confirmed X receipt after each step. A failed persistence operation prevents a new submission or leaves a durable uncertain reservation requiring reconciliation. No forced push or blind retry. Standard X 280-character validation remains enforced. Legacy V2 availability decisions are no longer eligible for live submission.

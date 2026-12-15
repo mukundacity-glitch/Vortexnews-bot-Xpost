@@ -1761,6 +1761,33 @@ def record_posted(item, data):
     save_data(data)
     move_to_posted(item)
 
+def checkpoint_news_receipt(data):
+    """Persist the write-ahead receipt on main before the external side effect.
+    Enabled only for the production Actions publisher, not local tests/previews.
+    A failed push blocks submission; never force-push or forget an uncertain send.
+    """
+    save_data(data)
+    if not _env_flag("NEWS_DURABLE_RECEIPTS"):
+        return
+    path = POSTED_FILE.as_posix()
+    try:
+        subprocess.run(["git","add","--",path],check=True,timeout=30,
+                       stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        diff = subprocess.run(["git","diff","--cached","--quiet","--",path],timeout=30)
+        if diff.returncode not in (0,1):
+            raise RuntimeError("cannot inspect staged state")
+        if diff.returncode == 1:
+            subprocess.run(["git","-c","user.name=fpl-vortex-bot","-c",
+                            "user.email=bot@users.noreply.github.com","commit",
+                            "-m","persist X receipt [skip ci]","--",path],
+                           check=True,timeout=30,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        subprocess.run(["git","push","origin","HEAD:main"],check=True,timeout=60,
+                       stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    except (OSError,RuntimeError,subprocess.SubprocessError) as exc:
+        raise XBackoffError("receipt_checkpoint_failed",
+                            "Unable to persist X receipt on main; inspect before retrying") from exc
+
+
 def _save_confirmed_buffer_post(item, data, delivery):
     item["x_post_id"] = delivery.tweet_id
     item["x_post_url"] = delivery.url
@@ -1776,6 +1803,7 @@ def _save_confirmed_buffer_post(item, data, delivery):
         data["buffer_x_canary_post_id"] = delivery.tweet_id
     data.pop("buffer_x_pending", None)
     record_posted(item, data)
+    checkpoint_news_receipt(data)
     print(f"[BUFFER-X] Confirmed on X: {delivery.url}")
 
 
@@ -1789,15 +1817,21 @@ async def _submit_buffer_x(client, caption, image, item, data):
         return False
     pending = {"item": dict(item), "canary": os.getenv("BUFFER_X_MODE") == "canary"}
     data["buffer_x_pending"] = pending
-    save_data(data)
+    checkpoint_news_receipt(data)
+    # The durable checkpoint may itself take time.
+    if ((item.get("_direct_fpl") and not official_news.fresh(item.get("created_at"), datetime.now(timezone.utc)))
+            or (item.get("_fotmob_confirmed") and _fotmob_move(item) is None)):
+        data.pop("buffer_x_pending", None)
+        checkpoint_news_receipt(data)
+        return False
     try:
         post = await client.submit(caption, asset)
     except BufferRejected:
         data.pop("buffer_x_pending", None)
-        save_data(data)
+        checkpoint_news_receipt(data)
         raise
     pending["id"] = post["id"]
-    save_data(data)
+    checkpoint_news_receipt(data)
     delivery = buffer_x_receipt(post)
     for delay in (3, 7, 15):
         if delivery is not None:
@@ -1932,6 +1966,9 @@ async def post_item(post_client, item, data):
                 or v2_decision.source_url != "https://fantasy.premierleague.com/api/bootstrap-static/"):
             print("  POST BLOCKED (source or event outside live FPL/FotMob policy)")
             return False
+        if v2_decision.authority_kind != "direct_fpl_availability":
+            print("  POST BLOCKED (legacy availability decision; refresh direct API)")
+            return False
         if v2_decision.authority_kind == "direct_fpl_availability":
             if not official_news.fresh(v2_decision.verified_facts.get("fpl_source_at"), datetime.now(timezone.utc)):
                 print("  POST BLOCKED (official update expired before submission)")
@@ -1985,6 +2022,10 @@ async def post_item(post_client, item, data):
     image_path = (str(PENDING_DIR / f"{_slug(item)}.png") if transfer is not None
                   else item.get("draft_image") or str(PENDING_DIR / f"{_slug(item)}.png"))
     caption = item["draft_caption"]
+    from src.verification.renderer import twitter_weight
+    if not caption or len(caption) > 280 or twitter_weight(caption) > 280:
+        print("  POST BLOCKED (caption exceeds standard X limit)")
+        return False
 
     def _img_ok():
         path = Path(image_path)
@@ -3140,14 +3181,14 @@ async def main(post: bool = True):
 
         print(f"\n[BOT] {len(drafts)} item(s) prepared — evaluating for live post…")
 
-        # The sole transfer authority is the structured FotMob Confirmed list.
-        # The existing FPL availability path keeps its official API validation.
+        # Only direct official availability and independent confirmed move records.
         def _conf_ok(d):
             if d.get("_fotmob_confirmed"):
                 return _fotmob_move(d) is not None
             return (
-                d.get("_v2_verified") is True
-                and d.get("confidence_decision") == _conf.AUTO_POST
+                d.get("_direct_fpl") is True
+                and d.get("_v2_verified") is True
+                and official_news.fresh(d.get("created_at"), datetime.now(timezone.utc))
                 and bool(d.get("_v2_decision"))
             )
 
@@ -3160,8 +3201,7 @@ async def main(post: bool = True):
         held = [d for d in authorized if not _conf_ok(d)]
         non_target = [d for d in authorized if _conf_ok(d) and not _live_event_allowed(d)]
         if held:
-            print(f"[BOT] {len(held)} story(ies) need more corroboration (confidence "
-                  f"75-89) — held, will re-verify automatically on the next run.")
+            print(f"[BOT] {len(held)} source record(s) no longer eligible; refresh on the next run.")
         if non_target:
             print(f"[BOT] {len(non_target)} story(ies) outside the allowed FPL/FotMob scope were skipped.")
 
