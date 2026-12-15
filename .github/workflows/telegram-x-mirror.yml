@@ -28,6 +28,7 @@ jobs:
           BUFFER_X_API_KEY: ${{ secrets.BUFFER_X_API_KEY }}
           X_ACCOUNT_POLICY_REQUIRED: 'true'
           DAILY_AVAILABILITY_ONLY: 'true'
+          CONDITIONAL_DIGESTS_ONLY: 'true'
           TELEGRAM_X_ARTIFACT_READER: ${{ secrets.TELEGRAM_X_ARTIFACT_READER }}
           X_MIRROR_START_AT: ${{ vars.X_MIRROR_START_AT }}
         run: python -u -m src.telegram_mirror_worker

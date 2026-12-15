@@ -60,6 +60,7 @@ jobs:
     env:
       BOT_PAUSED: ${{ vars.BOT_PAUSED }}
       DAILY_AVAILABILITY_ONLY: 'true'
+      CONDITIONAL_DIGESTS_ONLY: 'true'
 
     steps:
       - name: Enable near real-time monitor
@@ -133,6 +134,7 @@ jobs:
         if: steps.window.outputs.should_run == 'true'
         env:
           DAILY_AVAILABILITY_ONLY: 'false'
+          CONDITIONAL_DIGESTS_ONLY: 'false'
         run: python -m pytest -q
 
       - name: Resolve approved Buffer rollout
@@ -148,6 +150,15 @@ jobs:
           PITCHAPI_API_KEY: ${{ secrets.PITCHAPI_API_KEY || secrets.PITCH_API_KEY || secrets.PITCHAPI_KEY }}
         timeout-minutes: 5
         run: python -u -m src.live_matches collect
+
+      - name: Collect and publish conditional transfer, price and deadline digests
+        if: ${{ !cancelled() && steps.test_gate.outcome == 'success' && steps.rollout.outcome == 'success' && vars.VERIFICATION_RECOVERY_COMPLETE == 'true' && github.ref == 'refs/heads/main' }}
+        env:
+          BUFFER_X_API_KEY: ${{ secrets.BUFFER_X_API_KEY }}
+          X_ACCOUNT_POLICY_REQUIRED: 'true'
+          DIGEST_PUBLISH: ${{ steps.rollout.outputs.mode == 'live' && vars.ENABLE_AUTOPOST != 'false' && vars.DRY_RUN != 'true' && 'true' || 'false' }}
+        timeout-minutes: 8
+        run: python -u -m src.conditional_digests
 
       - name: Collect official availability and publish one daily combined board
         if: ${{ !cancelled() && steps.test_gate.outcome == 'success' && steps.rollout.outcome == 'success' && vars.VERIFICATION_RECOVERY_COMPLETE == 'true' && github.ref == 'refs/heads/main' }}
@@ -203,7 +214,7 @@ jobs:
           DRY_RUN: ${{ vars.DRY_RUN || 'false' }}
           VERIFICATION_V2_ALLOW_DB_REBUILD: ${{ vars.VERIFICATION_V2_ALLOW_DB_REBUILD }}
           LIVE_EVENT_SCOPE: injury,suspension
-          FOTMOB_CONFIRMED_TRANSFERS: 'true'
+          FOTMOB_CONFIRMED_TRANSFERS: 'false'
           SAVE_DRAFTS_TO_DISK: false
           MAX_POSTS_PER_RUN: 1
           MAX_POSTS_PER_HOUR: 2
@@ -311,6 +322,8 @@ jobs:
           DRY_RUN: 'true'
           VERIFICATION_V2_LIVE: 'I_ACCEPT_STRICT_V2'
           VERIFICATION_V2_ALLOW_DB_REBUILD: ''
+          DAILY_AVAILABILITY_ONLY: 'false'
+          CONDITIONAL_DIGESTS_ONLY: 'false'
           LIVE_EVENT_SCOPE: injury,suspension
           FOTMOB_CONFIRMED_TRANSFERS: 'true'
           SAVE_DRAFTS_TO_DISK: 'true'

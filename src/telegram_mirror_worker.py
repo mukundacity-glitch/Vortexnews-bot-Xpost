@@ -161,6 +161,16 @@ async def publish(client, item, state, save=checkpoint):
     return await finish(client, row, state, save, post)
 
 
+def superseded_digest(item):
+    if os.getenv("CONDITIONAL_DIGESTS_ONLY")!="true":
+        return False
+    # The legacy export has a numbered caption rather than a task field.
+    # Exclude only explicitly recognizable superseded news categories.
+    import re
+    title=item.caption.splitlines()[:3]
+    return bool(re.search(r"\b(?:price (?:change|rise|drop|fall|prediction|watch)|projected price|press conference|pre.deadline team news|injury (?:news|update|roundup|and suspension)|injury & suspension|suspension (?:news|watch|update)|confirmed (?:transfer|loan|contract)|transfer news)\b"," ".join(title),re.I))
+
+
 async def main():
     token = (os.getenv("TELEGRAM_X_ARTIFACT_READER") or "").strip()
     if not token:
@@ -183,7 +193,7 @@ async def main():
         print("Manual X mirror deferred by matchday/window/pacing policy.")
         return
     found = await asyncio.to_thread(inbox, token, now, max(start, CUTOVER))
-    ready = [p for p in found if p.dedup_key not in state]
+    ready = [p for p in found if p.dedup_key not in state and not superseded_digest(p)]
     if not ready:
         print("No fresh confirmed numbered Telegram editions to post.")
         return

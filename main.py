@@ -1959,6 +1959,8 @@ def _render_fotmob_move(move, path, fpl=None):
 
 
 async def post_item(post_client, item, data):
+    if _env_flag("CONDITIONAL_DIGESTS_ONLY"):
+        return False
     if _env_flag("DAILY_AVAILABILITY_ONLY") and not item.get("_fotmob_confirmed"):
         return False
     transfer = _fotmob_move(item)
@@ -2562,7 +2564,7 @@ async def scrape(data, fpl=None, verification_runtime=None):
         "ready_authority_sources": dict(ready_sources),
         "source_policy": "official_fpl_api_only",
     }
-    if _env_flag("FOTMOB_CONFIRMED_TRANSFERS"):
+    if _env_flag("FOTMOB_CONFIRMED_TRANSFERS") and not _env_flag("CONDITIONAL_DIGESTS_ONLY"):
         health["source_policy"] = health["pipeline"]["source_policy"] = "fpl_api_and_fotmob_confirmed"
         health["feeds_total"] += 1
         try:
@@ -2786,6 +2788,8 @@ def _positive_cap(value):
 
 
 def _live_event_allowed(item: dict) -> bool:
+    if _env_flag("CONDITIONAL_DIGESTS_ONLY"):
+        return False
     if item.get("_fotmob_confirmed"):
         return _fotmob_move(item) is not None
     return not _env_flag("DAILY_AVAILABILITY_ONLY") and str(item.get("event") or "").lower() in LIVE_POST_EVENT_NAMES

@@ -92,7 +92,12 @@ def observe(boot,fixtures,state,legacy,now):
 
 def guard(now,state):
     pending,times=account_receipts(LEDGER)
-    return due(now,state) and not pending and not cap_reached(now,times) and not hold(now,times)
+    # A protected pre-deadline post must not lose its last eligible gap to an
+    # evening availability digest. Other digests share the ordinary gap.
+    from src.routine_policy import DIGEST_LEDGER
+    from src.conditional_digests import reserved
+    return (due(now,state) and not pending and not cap_reached(now,times) and not hold(now,times)
+            and not reserved(now,read_ledger(DIGEST_LEDGER),"press"))
 
 
 async def reconcile(client,state,key,save=checkpoint,result=None):
