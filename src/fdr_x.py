@@ -311,8 +311,8 @@ async def main(preview=False):
         print("No new FDR slot due.")
         return
     news = json.loads(Path("data/posted_news.json").read_text(encoding="utf-8"))
-    if news.get("buffer_x_pending") or recent_publication(now, state, news):
-        print("X posting gap or pending news receipt; FDR slots remain due for recovery.")
+    if news.get("buffer_x_pending"):
+        print("Pending news receipt; FDR slots remain due for recovery.")
         return
     # A bad individual board must not block unrelated due editions.
     with tempfile.TemporaryDirectory() as temp:
@@ -324,6 +324,13 @@ async def main(preview=False):
             except (ValueError, KeyError, TypeError) as exc:
                 print(f"::warning::FDR slot {key} remains due ({type(exc).__name__}); checking other slots")
                 continue
+            if recent_publication(datetime.now(timezone.utc), state, news):
+                # Only a validated current board may reserve the next shared posting gap.
+                hold = os.getenv("FDR_NEWS_HOLD_FILE")
+                if hold:
+                    Path(hold).touch()
+                print("Validated FDR edition waiting for shared posting gap; retain due slot.")
+                return
             client = BufferX(os.getenv("BUFFER_X_API_KEY"))
             await client.verify_account()
             await publish(client, key, board, raw, caption, run_id, artifact_id, state)
