@@ -63,6 +63,8 @@ def injury_display_status(facts: Mapping[str, Any]) -> str:
     word ``return`` is not positive return evidence, so that presentation becomes
     OUT unless the verified facts explicitly say DOUBTFUL/OUT instead.
     """
+    if facts.get("fpl_status") in {"a","d","i","u","n"}:
+        return {"a":"AVAILABLE","d":"DOUBTFUL","i":"OUT","u":"OUT","n":"OUT"}[facts["fpl_status"]]
     explicit = _clean(facts.get("availability_status")).upper()
     evidence = " ".join(
         value.casefold()
@@ -110,6 +112,10 @@ def injury_display_status(facts: Mapping[str, Any]) -> str:
 def injury_display_parts(facts: Mapping[str, Any]) -> tuple[str, str]:
     """Return ``(injury, return_text)`` without duplicated return wording."""
     raw_injury = _clean(facts.get("injury_status"))
+    if facts.get("fpl_status") == "a":
+        return raw_injury, ""
+    if facts.get("fpl_status") in {"d","i","u","n"}:
+        return raw_injury, ""
     return_date = _clean(facts.get("return_date"))
 
     if _explicit_unknown_return(facts):

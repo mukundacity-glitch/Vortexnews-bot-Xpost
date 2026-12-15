@@ -11,7 +11,8 @@ from .documents import DocumentFactory, FeedRegistry
 from .engine import VerificationEngine
 from .entities import EntityRegistry
 from .extractor import LegacyClaimAdapter
-from .models import Claim, VerificationDecision
+from .models import Claim, VerificationDecision, EventType, EventStatus, DecisionType, GateResult, GateState
+from src import official_news
 from .renderer import VerifiedPostRenderer
 from .repository import VerificationRepository
 from .source_registry import SourceRegistry
@@ -89,6 +90,38 @@ class VerificationRuntime:
         decision = self.engine.verify(claims)
         if decision.may_publish:
             decision.rendered_text = self.renderer.render(decision)
+        return decision
+
+    def verify_official_availability(self, row, *, now):
+        """Build an auditable decision from a single fresh structured API record.
+        No history merge, classifier, consensus, reliability or confidence gate.
+        """
+        if (not official_news.fresh(row["source_at"], now) or
+                row["event"] not in {"injury", "suspension"} or not row.get("club") or
+                not row.get("player") or type(row["player_id"]) is not int):
+            raise ValueError("Invalid or expired official availability record")
+        event = EventType.INJURY if row["event"] == "injury" else EventType.SUSPENSION
+        status = {"a":"AVAILABLE","d":"DOUBTFUL","i":"OUT","u":"OUT","n":"OUT","s":"SUSPENDED"}[row["status"]]
+        facts = {"subject_id":f"fpl:{row['player_id']}","subject_name":row["player"],
+                 "club_name":row["club"],"provider_player_id":row["code"],
+                 "provider_club_id":row["team_code"],"fpl_status":row["status"],
+                 "availability_status":status,"chance_of_playing":row["chance"],
+                 "fpl_source_at":row["source_at"],"fpl_state_key":row["state"],"fpl_update_id":row["id"]}
+        facts["injury_status" if event == EventType.INJURY else "suspension_status"] = row["news"]
+        authority = "direct_fpl_availability"
+        fingerprint = self.engine._fingerprint(event, EventStatus.OFFICIAL, facts,
+            self.config.event_policy(event), authority_kind=authority, authority_source_ids=["official.fpl"])
+        decision = VerificationDecision(decision=DecisionType.PUBLISH,
+            story_id=row["state"],family_id=f"fpl-availability-{row['player_id']}",event_type=event,
+            status=EventStatus.OFFICIAL,verified_facts=facts,source_ids=["official.fpl"],
+            publisher_groups=["official.fpl"],gates=[GateResult("direct_fpl_api",GateState.PASS,
+                "structured official FPL record"),GateResult("freshness",GateState.PASS,"within 24 hours")],
+            reasons=[],confidence=1.0,confidence_dimensions={},evidence_document_ids=[row["id"]],
+            fingerprint=fingerprint,source_url=official_news.API,authority_kind=authority,
+            authority_source_ids=["official.fpl"],created_at=row["source_at"])
+        decision.rendered_text = self.renderer.render(decision)
+        self.repository.upsert_story(decision, [])
+        self.repository.record_decision(decision)
         return decision
 
     def decision_integrity_ok(self, decision: VerificationDecision) -> bool:

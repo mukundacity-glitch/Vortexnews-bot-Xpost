@@ -18,7 +18,7 @@ from src.constants import CLUB_ALIASES
 
 
 try:
-    FPL_CACHE_TTL_SECONDS = max(60, int(os.getenv("FPL_CACHE_TTL_SECONDS", "1800")))
+    FPL_CACHE_TTL_SECONDS = min(1800, max(60, int(os.getenv("FPL_CACHE_TTL_SECONDS", "1800"))))
 except ValueError:
     FPL_CACHE_TTL_SECONDS = 1800
 
@@ -74,7 +74,7 @@ def fetch_fpl_data() -> dict | None:
     """
     cache = Path("data/fpl_cache.json")
     now = datetime.now(timezone.utc).timestamp()
-    if cache.exists() and now - cache.stat().st_mtime < FPL_CACHE_TTL_SECONDS:
+    if cache.exists() and 0 <= now - cache.stat().st_mtime < FPL_CACHE_TTL_SECONDS:
         try:
             data = json.loads(cache.read_text(encoding="utf-8"))
             if _valid_fpl_payload(data):

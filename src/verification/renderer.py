@@ -160,7 +160,9 @@ class VerifiedPostRenderer:
             str(value or "")
             for value in (facts.get("suspension_status"), facts.get("return_date"))
         ).casefold()
-        if any(token in status_text for token in ("served", "completed", "complete")):
+        if facts.get("fpl_status") in {"a","s"}:
+            status = "AVAILABLE" if facts["fpl_status"] == "a" else "SUSPENDED"
+        elif any(token in status_text for token in ("served", "completed", "complete")):
             status = "COMPLETED"
         elif any(token in status_text for token in ("return", "available", "eligible")):
             status = "RETURNING"
@@ -198,7 +200,7 @@ class VerifiedPostRenderer:
         description = [
             f"🚑 FPL INJURY UPDATE — {self._cap(player, 42)}",
             self._cap(
-                f"{club} | {injury} – {return_text}",
+                f"{club} | {injury}" + (f" – {return_text}" if return_text else ""),
                 112,
             ),
             f"Status: {status}",

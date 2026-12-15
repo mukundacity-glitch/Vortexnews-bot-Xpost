@@ -31,7 +31,7 @@ from src.x_delivery import UnconfirmedPostError, create_tweet_confirmed
 from src.buffer_x import BufferX, BufferError, BufferRejected, NOT_BEFORE as BUFFER_X_CUTOFF
 from src.buffer_x import receipt as buffer_x_receipt
 from src.availability_receipts import published_updates, update_id
-from src import fotmob_confirmed
+from src import fotmob_confirmed, official_news
 from src.verification.models import EventStatus, EventType
 from types import SimpleNamespace
 from requests import RequestException
@@ -398,6 +398,10 @@ def resync_dedup_state_from_origin(data: dict) -> dict:
         data[key] = list(existing)
     data.setdefault("stories", {})
     data.setdefault("published_fpl_updates", {}).update(fresh.get("published_fpl_updates", {}))
+    for receipt_key in ("published_availability_states", "published_club_moves"):
+        if not isinstance(fresh.get(receipt_key, {}), dict):
+            raise DedupStateUnavailableError("remote official receipt ledger malformed")
+        data.setdefault(receipt_key, {}).update(fresh.get(receipt_key, {}))
     for story_key, story_val in fresh.get("stories", {}).items():
         prev = data["stories"].get(story_key)
         if prev is None or story_val.get("last_updated", "") >= prev.get("last_updated", ""):
@@ -1748,6 +1752,10 @@ def record_posted(item, data):
         })
         if item.get("fpl_update_id"):
             data.setdefault("published_fpl_updates", {})[item["fpl_update_id"]] = item["x_post_id"]
+        if item.get("fpl_state_key"):
+            data.setdefault("published_availability_states", {})[item["fpl_state_key"]] = item["x_post_id"]
+        if item.get("club_move_key"):
+            data.setdefault("published_club_moves", {})[item["club_move_key"]] = {"source_at":item["created_at"],"x_post_id":item["x_post_id"]}
     record_content_dedup(item, data)
     increment_daily(data)
     save_data(data)
@@ -1866,9 +1874,10 @@ def _fotmob_item(move):
         "id": move.key, "key": move.key, "player": move.name, "display_name": move.name,
         "from_club": move.origin, "to_club": move.destination,
         "from_key": resolve_club_key(move.origin), "to_key": resolve_club_key(move.destination),
-        "event": "loan" if move.kind == "Loan" else "transfer",
-        "stage": 4, "sources": [fotmob_confirmed.SOURCE_ID], "mode": "confirmed",
-        "source_url": fotmob_confirmed.URL, "created_at": move.published.isoformat(),
+        "event": "loan" if move.kind == "Loan" else "renewal" if move.kind == "Contract extension" else "transfer",
+        "stage": 4, "sources": [move.source_id], "mode": "confirmed",
+        "source_url": official_news.API if move.source_id == "official.fpl" else fotmob_confirmed.URL,
+        "created_at": move.published.isoformat(), "club_move_key": official_news.route_key(move),
         "fee": move.fee, "contract": move.term, "transfer_kind": move.kind,
         "_fotmob_confirmed": True,
     }
@@ -1878,9 +1887,9 @@ def _render_fotmob_move(move, path, fpl=None):
     # Only called with a move from this process's fetched Confirmed list.
     # No legacy source, confidence score, waiting period or corroborator.
     preview = SimpleNamespace(
-        may_publish=True, event_type=EventType.TRANSFER, status=EventStatus.COMPLETED,
-        verified_facts=move.facts(), authority_kind="fotmob_confirmed",
-        authority_source_ids=[fotmob_confirmed.SOURCE_ID], source_ids=[fotmob_confirmed.SOURCE_ID],
+        may_publish=True, event_type=EventType.CONTRACT if move.kind == "Contract extension" else EventType.TRANSFER, status=EventStatus.COMPLETED,
+        verified_facts=move.facts(), authority_kind="fotmob_confirmed" if move.source_id == fotmob_confirmed.SOURCE_ID else "fpl_registration",
+        authority_source_ids=[move.source_id], source_ids=[move.source_id],
         created_at=move.published.isoformat(),
     )
     return MasterGraphicRenderer(_VERIFICATION_RUNTIME.sources, fpl_data=fpl).render(preview, path)
@@ -1917,6 +1926,14 @@ async def post_item(post_client, item, data):
                 or v2_decision.source_url != "https://fantasy.premierleague.com/api/bootstrap-static/"):
             print("  POST BLOCKED (source or event outside live FPL/FotMob policy)")
             return False
+        if v2_decision.authority_kind == "direct_fpl_availability":
+            if not official_news.fresh(v2_decision.verified_facts.get("fpl_source_at"), datetime.now(timezone.utc)):
+                print("  POST BLOCKED (official update expired before submission)")
+                return False
+            item["_direct_fpl"] = True
+            item["fpl_state_key"] = v2_decision.verified_facts["fpl_state_key"]
+            item["fpl_update_id"] = v2_decision.verified_facts["fpl_update_id"]
+            item["created_at"] = v2_decision.verified_facts["fpl_source_at"]
         if _VERIFICATION_RUNTIME.repository.has_publication_fingerprint(v2_decision.fingerprint):
             print(f"  POST BLOCKED (v2_database_duplicate): {item.get('player')!r}")
             return False
@@ -1938,6 +1955,10 @@ async def post_item(post_client, item, data):
         # Never post against a stale or unverifiable duplicate ledger.
         raise XBackoffError("dedup_state_unavailable", exc) from exc
 
+    if item.get("_direct_fpl") and (not official_news.fresh(item.get("created_at"), datetime.now(timezone.utc))
+            or official_news.availability_duplicate(item, data)):
+        print("  POST BLOCKED (stale or duplicate direct official state)")
+        return False
     if item.get("fpl_update_id") in published_updates(data):
         print(f"  POST BLOCKED (official_fpl_update_already_published): {item.get('player')!r}")
         return False
@@ -1945,7 +1966,9 @@ async def post_item(post_client, item, data):
     if transfer is not None:
         # A precise event key covers repeat polls, fee corrections and reruns
         # without suppressing a different move for that same player.
-        dup, dreason = transfer.key in data.get("posted_ids", []), "fotmob_transfer_already_published"
+        dup, dreason = official_news.move_duplicate(transfer, data, datetime.now(timezone.utc)), "confirmed_move_already_published"
+    elif item.get("_direct_fpl"):
+        dup, dreason = official_news.availability_duplicate(item, data), "official_state_already_published"
     else:
         dup, dreason = is_duplicate_content(item, data)
     if dup:
@@ -1987,6 +2010,10 @@ async def post_item(post_client, item, data):
     # render on the live path published an empty card.
     if image_is_blank(image_path):
         print(f"  POST BLOCKED (card rendered blank): {item.get('player')!r}")
+        return False
+
+    if (item.get("_direct_fpl") and not official_news.fresh(item.get("created_at"), datetime.now(timezone.utc))) or (transfer is not None and not transfer.is_fresh(datetime.now(timezone.utc))):
+        print("  POST BLOCKED (source expired during rendering)")
         return False
 
     if DRY_RUN:
@@ -2056,7 +2083,7 @@ async def post_item(post_client, item, data):
                 # X already confirmed acceptance. Never retry this item in the same run.
                 print(f"  [V2-LEDGER] publication ledger failed after X success: {exc}")
         record_posted(item, data)
-        label = "FotMob Confirmed" if transfer is not None else f"V2 {v2_decision.status.value}"
+        label = transfer.source_id if transfer is not None else f"V2 {v2_decision.status.value}"
         print(f"  ✅ POSTED [{label}]: {item['player']} — {item['event']} | {receipt.url}")
         return True
 
@@ -2099,99 +2126,37 @@ def settle_time_ok(story: dict) -> bool:
         return True
     return _age_minutes(story.get("first_seen")) >= MIN_CONFIRM_SETTLE_MINUTES
 
-def fetch_fpl_injury_news(fpl_data) -> list:
-    """Generate structured injury/suspension items directly from the official FPL API."""
-    if not fpl_data:
-        return []
+def fetch_fpl_injury_news(fpl_data, ledger=None) -> list:
+    """Direct API records; strict 24h freshness, no third-party confirmation."""
     out = []
     now = datetime.now(timezone.utc)
-    team_map = {t["id"]: t for t in fpl_data.get("teams", [])}
-    status_to_stage = {"d": 2, "i": 3, "u": 3, "n": 3, "s": 4}
-    for el in fpl_data.get("elements", []):
-        status = el.get("status", "a")
-        news_text = (el.get("news") or "").strip()
-        if status not in status_to_stage or not news_text:
+    for row in official_news.observe(fpl_data, ledger if ledger is not None else {}, now):
+        player = row["player"]
+        club = row["club"]
+        if not club:
             continue
-        # FPL statuses "d" (doubtful), "u" (unavailable) and "n" (not in
-        # squad) do not automatically establish an injury. Require an explicit
-        # medical/fitness cue in the API news rather than guessing.
-        if status in {"d", "u", "n"}:
-            evidence = news_text.casefold()
-            medical_cues = (
-                "injur", "illness", "hamstring", "knee", "ankle", "calf",
-                "groin", "muscle", "knock", "sore", "surgery", "rehab",
-                "recovery", "fitness issue", "fitness test", "back in training",
-                "concussion", "fracture",
-            )
-            if not any(token in evidence for token in medical_cues):
-                continue
-        news_added = el.get("news_added") or ""
-        if news_added:
-            try:
-                dt = datetime.fromisoformat(news_added.replace("Z", "+00:00"))
-                if (now - dt).total_seconds() > MAX_TWEET_AGE_DAYS * 86400:
-                    continue
-            except Exception:
-                pass
-        player_full = f"{el.get('first_name', '')} {el.get('second_name', '')}".strip()
-        if not player_full:
-            continue
-        team = team_map.get(el.get("team", 0), {})
-        club_key = resolve_club_key(
-            f"{team.get('name', '')} {team.get('short_name', '')}".lower()
-        )
-        chance = el.get("chance_of_playing_this_round")
-        event = "suspension" if status == "s" else "injury"
-        stage = status_to_stage[status]
-        availability_status = None
-        if event == "injury":
-            evidence = news_text.casefold()
-            if any(token in evidence for token in ("fit", "available", "cleared")):
-                availability_status = "FIT"
-            elif any(token in evidence for token in ("back in training", "return", "recovery")):
-                availability_status = "RETURNING"
-            elif status == "d" or (chance is not None and 25 < chance <= 75):
-                availability_status = "DOUBTFUL"
-            elif status in {"i", "u", "n"} or (chance is not None and chance <= 25):
-                availability_status = "OUT"
-            if chance is not None:
-                stage = 3 if chance <= 25 else 2
-        # Stable identity uses the complete normalised FPL news text and
-        # availability state. Repeated polling of unchanged API news therefore
-        # cannot create a new post; a genuinely changed FPL update can.
-        tid = update_id(el)
-        if tid is None:
-            continue
-        text = f"{player_full}: {news_text}"
-        out.append({
-            "id": tid,
-            "text": text,
-            "media_url": None,
-            "created_at": news_added or None,
-            "username": "officialfpl",
-            "_fpl_pre_built": {
-                "fpl_update_id": tid,
-                "player": player_full,
-                "display_name": player_full,
-                "verified_player_code": el.get("code"),
-                "event": event,
-                "stage": stage,
-                "from_key": club_key,
-                "to_key": None,
-                "from_club": club_display(club_key) if club_key else "",
-                "to_club": "",
-                "diagnosis": news_text,
-                "expected_return": None,
-                "fee": None, "contract": None, "is_free": False,
-                "collapsed": False, "historical": False,
-                "headline": text, "body": news_text, "raw_text": text,
-                "from_video": False, "has_written_claim": True,
-                "chance_of_playing": chance,
-                "availability_status": availability_status,
-                "sources": ["officialfpl"],
-            }
-        })
-    print(f"  [FPL-INJURY] {len(out)} fresh official injury/suspension item(s).")
+        club_key = resolve_club_key(club)
+        status, chance, news_text = row["status"], row["chance"], row["news"]
+        event = row["event"]
+        display = {"i":"OUT","s":"SUSPENDED","d":"DOUBTFUL","u":"OUT","n":"OUT","a":"AVAILABLE"}[status]
+        # Compatibility for the legacy projection only; the direct decision and
+        # publication use the authoritative structured flag and the exact note.
+        hint = display
+        if status == "d" and any(x in news_text.casefold() for x in ("back in training","returned to training")):
+            hint = "RETURNING"
+        text = f"{player}: {news_text}"
+        out.append({"id":row["id"],"text":text,"media_url":None,
+                    "created_at":row["source_at"],"username":"officialfpl",
+                    "_fpl_pre_built":{"fpl_update_id":row["id"],"fpl_state_key":row["state"],
+                        "_direct_fpl":True,"_official_record":row,
+                        "player":player,"display_name":player,"verified_player_code":row["code"],
+                        "event":event,"stage":4,"from_key":club_key,"to_key":None,
+                        "from_club":club,"to_club":"","diagnosis":news_text,"expected_return":None,
+                        "fee":None,"contract":None,"is_free":False,"collapsed":False,"historical":False,
+                        "headline":text,"body":news_text,"raw_text":text,"from_video":False,
+                        "has_written_claim":True,"chance_of_playing":chance,
+                        "availability_status":hint,"sources":["official.fpl"]}})
+    print(f"  [FPL-INJURY] {len(out)} fresh official availability item(s).")
     return out
 
 
@@ -2398,7 +2363,7 @@ async def scrape(data, fpl=None, verification_runtime=None):
 
     # No media, social searches, club sites or corroboration sources are polled.
     # The only separate adapter reads FotMob Confirmed transfers.
-    fpl_items = fetch_fpl_injury_news(fpl)
+    fpl_items = fetch_fpl_injury_news(fpl, data)
     now = datetime.now(timezone.utc).isoformat()
     items = []
     for item in fpl_items:
@@ -2438,7 +2403,7 @@ async def scrape(data, fpl=None, verification_runtime=None):
     print(f"  [FPL-READ] {len(items)} official FPL API news item(s).")
 
     groups = {}
-    max_age_hours = runtime.config.threshold("max_publication_age_hours")
+    max_age_hours = 24
     outcomes = Counter()
     decisions = Counter()
     failed_gates = Counter()
@@ -2455,7 +2420,7 @@ async def scrape(data, fpl=None, verification_runtime=None):
         if created is None:
             outcomes["unknown_publication_time"] += 1
             continue
-        if (datetime.now(timezone.utc) - created).total_seconds() > max_age_hours * 3600:
+        if not official_news.fresh(source_item.get("created_at"), datetime.now(timezone.utc)):
             outcomes["stale_item"] += 1
             continue
 
@@ -2465,7 +2430,7 @@ async def scrape(data, fpl=None, verification_runtime=None):
             outcomes["invalid_fpl_record"] += 1
             continue
         story = dict(story)
-        _v2_refine_candidate_hint(story, source_item, runtime)
+        # Official API records already establish the event and identity.
         story["media_url"] = None
         story["created_at"] = source_item.get("created_at")
         story["source_url"] = source_item["source_url"]
@@ -2487,7 +2452,7 @@ async def scrape(data, fpl=None, verification_runtime=None):
     pending_v2 = data.setdefault("pending_v2", {})
     for key, group in groups.items():
         try:
-            decision = runtime.verify_observations(group["observations"])
+            decision = runtime.verify_official_availability(group["representative"]["_official_record"], now=datetime.now(timezone.utc))
         except Exception as exc:
             print(f"  [V2-ERROR] {key}: {exc} — fail closed")
             outcomes["verification_error"] += 1
@@ -2510,7 +2475,8 @@ async def scrape(data, fpl=None, verification_runtime=None):
 
         item = dict(group["representative"])
         _v2_project_verified_facts(item, decision)
-        duplicate, reason = is_duplicate_content(item, data)
+        duplicate = official_news.availability_duplicate(item, data)
+        reason = "official_state_already_published"
         if duplicate:
             outcomes["duplicate_suppressed"] += 1
             print(f"  [FPL-DUPLICATE] {item.get('player')!r}: {reason}")
@@ -2550,12 +2516,22 @@ async def scrape(data, fpl=None, verification_runtime=None):
         else:
             health["feeds_succeeded"] += 1
             for move in moves:
-                if move.key not in data.get("posted_ids", []):
+                if not official_news.move_duplicate(move, data, datetime.now(timezone.utc)):
                     _LIVE_FOTMOB_MOVES[move.key] = move
                     ready.append(_fotmob_item(move))
             health["pipeline"]["items_by_source"][fotmob_confirmed.SOURCE_ID] = len(moves)
             print(f"  [FOTMOB] {len(_LIVE_FOTMOB_MOVES)} fresh confirmed move(s).")
         health["fail_ratio"] = health["feeds_failed"] / health["feeds_total"]
+        health["pipeline"]["ready_count"] = len(ready)
+
+    # FPL registration updates are independent, not corroboration of FotMob.
+    # Prefer the richer confirmed deal when both arrive in the same poll.
+    if _env_flag("FOTMOB_CONFIRMED_TRANSFERS"):
+        fotmob_routes = {official_news.route_key(move) for move in _LIVE_FOTMOB_MOVES.values()}
+        for move in official_news.roster_moves(fpl, data, datetime.now(timezone.utc)):
+            if official_news.route_key(move) not in fotmob_routes and not official_news.move_duplicate(move, data, datetime.now(timezone.utc)):
+                _LIVE_FOTMOB_MOVES[move.key] = move
+                ready.append(_fotmob_item(move))
         health["pipeline"]["ready_count"] = len(ready)
 
     print(

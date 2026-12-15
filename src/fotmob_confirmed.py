@@ -34,11 +34,20 @@ class ConfirmedMove:
     published: datetime
     fee: str | None = None
     term: str | None = None
+    source_id: str = SOURCE_ID
 
     def is_fresh(self, now: datetime) -> bool:
-        return timedelta(0) <= now - self.published <= AGE
+        return timedelta(0) <= now - self.published <= (timedelta(hours=24) if self.source_id == "official.fpl" else AGE)
 
     def caption(self) -> str:
+        if self.kind == "Contract extension":
+            body = f"{self.name}: confirmed contract extension with {self.destination}."
+            if self.term:
+                body += f" {self.term}."
+            return body + "\nSource: FotMob Confirmed\n#FPL #PremierLeague #Transfers"
+        if self.source_id == "official.fpl":
+            return (f"{self.name}: {self.origin} → {self.destination}. FPL club registration updated; deal terms not disclosed."
+                    "\nSource: FPL API\n#FPL #PremierLeague #Transfers")
         body = f"{self.name}: {self.origin} → {self.destination} ({self.kind.lower()})"
         if self.fee:
             body += f" • {self.fee}"
@@ -50,6 +59,8 @@ class ConfirmedMove:
         return body + footer
 
     def facts(self) -> dict:
+        if self.kind == "Contract extension":
+            return {"subject_name":self.name,"club_name":self.destination,"contract_status":"Confirmed extension","contract_length":self.term}
         return {"subject_name": self.name, "club_from_name": self.origin,
                 "club_to_name": self.destination, "transfer_kind": self.kind,
                 "fee": self.fee, "contract_length": self.term}
@@ -114,18 +125,19 @@ def parse_confirmed(html: str, now: datetime) -> list[ConfirmedMove]:
 
     moves = {}
     for row in data["data"]:
-        if (not isinstance(row, dict) or row.get("contractExtension") is True
+        if (not isinstance(row, dict)
                 or row.get("isRumour") is True or row.get("isRumor") is True
                 or row.get("isConfirmed") is False
                 or str(row.get("status") or "").strip().casefold() not in CONFIRMED_STATES):
             continue
         raw_kind = row.get("transferType")
         kind = raw_kind.get("localizationKey") if isinstance(raw_kind, dict) else None
-        if kind not in {"on_loan", "contract"}:
+        extension = row.get("contractExtension") is True
+        if kind not in {"on_loan", "contract"} and not extension:
             continue
         player, origin, dest = (row.get(k) for k in ("playerId", "fromClubId", "toClubId"))
         if (any(type(n) is not int or n <= 0 for n in (player, origin, dest))
-                or origin == dest or not ({origin, dest} & clubs)):
+                or (origin != dest if extension else origin == dest) or not ({origin, dest} & clubs)):
             continue
         try:
             date = _time(row.get("transferDate"))
@@ -136,7 +148,7 @@ def parse_confirmed(html: str, now: datetime) -> list[ConfirmedMove]:
         name = _text(row.get("name"), 65)
         source = _text(row.get("fromClubFullName"), 65)
         target = _text(row.get("toClubFullName"), 65)
-        if not name or not source or not target or source.casefold() == target.casefold():
+        if not name or not source or not target or (source.casefold() == target.casefold() and not extension):
             continue
         loan = kind == "on_loan"
         fee_data = row.get("fee")
@@ -159,7 +171,10 @@ def parse_confirmed(html: str, now: datetime) -> list[ConfirmedMove]:
         except ValueError:
             effective = date.astimezone(UK).date()
         ident = "fotmob47-" + sha256(f"{effective}|{player}|{origin}|{dest}|{loan}".encode()).hexdigest()[:28]
-        deal = "Loan" if loan else "Free transfer" if free else "Permanent transfer"
+        deal = "Contract extension" if extension else "Loan" if loan else "Free transfer" if free else "Permanent transfer"
+        if extension:
+            ident = "fotmob47-extension-" + sha256(f"{player}|{dest}|{effective}|{term}".encode()).hexdigest()[:24]
+            fee = None
         moves.setdefault(ident, ConfirmedMove(ident, name, source, target, deal, date, fee, term))
     return sorted(moves.values(), key=lambda move: (move.published, move.key), reverse=True)
 

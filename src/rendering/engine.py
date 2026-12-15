@@ -65,6 +65,7 @@ STYLES = {
     EventType.TRANSFER: Style("TRANSFER NEWS", MINT, DEEP_PURPLE),
     EventType.INJURY: Style("INJURY NEWS", CORAL, DEEP_PURPLE, "INJURED"),
     EventType.SUSPENSION: Style("SUSPENSION NEWS", GOLD, DEEP_PURPLE, "SUSPENDED"),
+    EventType.CONTRACT: Style("CONTRACT NEWS", MINT, DEEP_PURPLE),
     EventType.PRESS_CONFERENCE: Style("PRESS CONFERENCE", CYAN, DEEP_PURPLE),
 }
 
@@ -810,7 +811,14 @@ class MasterGraphicRenderer:
                 club = clean_text(facts.get("club_name"))
                 crest = resolve_club_logo(club, provider_id=facts.get("provider_club_id"), fpl_data=self.fpl_data)
                 rows.append(Field("CLUB", club, "club", crest))
+        elif event == EventType.CONTRACT:
+            rows.append(Field("CLUB", clean_text(facts.get("club_name")), "club"))
+            rows.append(Field("STATUS", "CONFIRMED EXTENSION", "status"))
+            if facts.get("contract_length"):
+                rows.append(Field("CONTRACT TERM", clean_text(facts.get("contract_length")), "calendar"))
         elif event == EventType.SUSPENSION:
+            if facts.get("fpl_status"):
+                rows.append(Field("STATUS", clean_text(facts.get("availability_status")), "status"))
             if facts.get("club_name"):
                 club = clean_text(facts.get("club_name"))
                 crest = resolve_club_logo(club, provider_id=facts.get("provider_club_id"), fpl_data=self.fpl_data)
@@ -848,6 +856,7 @@ class MasterGraphicRenderer:
     def _heading_icon(event: EventType) -> str:
         return {
             EventType.TRANSFER: "transfer",
+            EventType.CONTRACT: "calendar",
             EventType.INJURY: "injury",
             EventType.SUSPENSION: "warning",
             EventType.PRESS_CONFERENCE: "press",
