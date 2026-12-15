@@ -188,21 +188,21 @@ def test_multiple_fixtures_share_one_paced_batch(tmp_path,monkeypatch):
     assert all(r["status"]=="delivered" for r in items(state,"event").values())
 
 
-def test_selected_clubs_united_priority_and_full_gameweek_summary():
+def test_united_only_and_full_gameweek_summary():
     club_names={1:"Man Utd",2:"Club 2",3:"Arsenal",4:"Club 4",5:"Club 5",6:"Club 6"}
     boot={**BOOT,"teams":[{**t,"name":club_names.get(t["id"],t["name"])} for t in BOOT["teams"]]}
     fixtures=[match(i=1,h=3,a=4,when=KICK-timedelta(minutes=10),done=True),
               match(i=2,h=1,a=2,done=True),match(i=3,h=5,a=6,done=True)]
     state={}
     m.observe(boot,fixtures,{},state,NOW,selected_only=True)
-    assert len(items(state,"ft"))==2
+    assert len(items(state,"ft"))==1
     assert state[m.pick(state,NOW)[0]]["group"]==m.key_for(m.season(boot),fixtures[1])
     summary,=items(state,"summary")
     assert len(state["_"+state[summary]["group"]]["rows"])==3
     assert state["_"+m.key_for(m.season(boot),fixtures[2])]["stats"]
     assert m.club_priority(["Manchester United","Liverpool"])==0
-    for club in ("Man City","Arsenal","Liverpool","Brighton & Hove Albion","Hull City"):
-        assert m.club_priority([club,"Other"])==1
+    for club in ("Man City","Arsenal","Liverpool","Brighton & Hove Albion","Hull City","Chelsea"):
+        assert m.club_priority([club,"Other"]) is None
     assert m.club_priority(["Newcastle United","West Ham United"]) is None
 
 
@@ -215,3 +215,35 @@ def test_scope_retires_legacy_unsent_but_keeps_receipts():
     assert state[events[0]]["status"]=="inflight"
     assert state[events[1]]["status"]=="outside_editorial_scope"
     assert not m.backlog(state,NOW)
+
+
+def test_united_two_live_batches_reserve_final_and_capture_later_goals(tmp_path):
+    boot={**BOOT,"teams":[{**t,"name":"Man Utd"} if t["id"]==1 else t for t in BOOT["teams"]]}
+    state={}
+    m.observe(boot,[match(goals=1)],{},state,NOW,selected_only=True)
+    first=m.pick_batch(state,NOW)[0]
+    assert first and any(state[k]["kind"]=="event" for k in first)
+    group=state[first[0]]["group"]
+    for i,keys in enumerate([first]):
+        state["_receipt:"+str(i)]={"kind":"receipt","status":"sent","items":keys,"sent_at":NOW.isoformat()}
+        for k in keys:state[k]["status"]="delivered"
+    t=NOW+timedelta(minutes=10)
+    m.observe(boot,[match(goals=2)],{},state,t,selected_only=True)
+    second=m.pick_batch(state,t)[0]
+    state["_receipt:1"]={"kind":"receipt","status":"sent","items":second,"sent_at":t.isoformat()}
+    for k in second:state[k]["status"]="delivered"
+    t+=timedelta(minutes=10)
+    m.observe(boot,[match(goals=3)],{},state,t,selected_only=True)
+    assert m.pick_batch(state,t)==[]
+    assert len(state["_"+group]["event_keys"])==6
+    t+=timedelta(minutes=10)
+    m.observe(boot,[match(goals=4,done=True)],{},state,t,selected_only=True)
+    third=m.pick_batch(state,t)[0]
+    assert any(state[k]["kind"]=="ft" for k in third)
+    assert len(state["_"+group]["event_keys"])==8
+    cap=m.render(state,third,tmp_path/"united-final.png")
+    assert "FULL TIME" in cap
+    state["_receipt:2"]={"kind":"receipt","status":"sent","items":third,"sent_at":t.isoformat()}
+    for k in third:state[k]["status"]="delivered"
+    assert m.fixture_post_count(state,group)==3
+    assert m.pick_batch(state,t)[0] and state[m.pick_batch(state,t)[0][0]]["kind"]=="summary"
