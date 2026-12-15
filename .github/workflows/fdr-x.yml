@@ -1,0 +1,57 @@
+name: FPL FDR editorial posts to X
+on:
+  workflow_dispatch: {}
+  pull_request:
+    paths:
+      - 'src/fdr_x.py'
+      - 'tests/test_fdr_x.py'
+      - '.github/workflows/fdr-x.yml'
+  schedule:
+    - cron: '0,20,40 11,12,13 * * *'
+    - cron: '0,20,40 19,20,21 * * 1,2'
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: fdr-x-${{ github.event_name == 'schedule' && 'live' || github.run_id }}
+  cancel-in-progress: false
+jobs:
+  preview:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt
+      - run: python -m pytest -q tests/test_fdr_x.py tests/test_buffer_x.py
+      - name: Preview source boards and captions without Buffer publishing
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          FDR_ARTIFACT_READER: ${{ secrets.FDR_ARTIFACT_READER }}
+        run: python -u -m src.fdr_x --preview
+  publish:
+    if: github.event_name == 'schedule' && github.ref == 'refs/heads/main' && vars.BUFFER_X_MODE == 'live' && vars.BOT_PAUSED != 'true' && vars.ENABLE_AUTOPOST == 'true' && vars.DRY_RUN != 'true'
+    permissions:
+      contents: write
+      actions: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt
+      - name: Verify latest FDR export and publish only the due board
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          FDR_ARTIFACT_READER: ${{ secrets.FDR_ARTIFACT_READER }}
+          BUFFER_X_API_KEY: ${{ secrets.BUFFER_X_API_KEY }}
+        run: python -u -m src.fdr_x

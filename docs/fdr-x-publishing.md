@@ -1,0 +1,7 @@
+# FPL-FDR X publishing
+
+Only boards 03, 04 and 05 are authorised. 03 Monday 15:00, 04 Tuesday 15:00, 05 every day 07:00 America/New_York (DST-aware). UTC crons and a two-hour local guard accommodate Actions delays; never publish outside the slot. Nine scheduled posts/week, plus independently verified breaking news. No Telegram editions automatically publish to X; the former mirror is manual only.
+
+Read the latest successful main FPL-FDR workflow artifact from mukundacity-glitch/FPL-VORTEX-YOUTUBE-POST. Verify the archive digest, source freshness, exact image/caption checksums, roster and current market coverage. Do not modify the FDR source. Captions use same-generation metrics, rotating first-person rank advice, date and three SEO hashtags. Never fabricate odds, injuries or predictions. Approved fixed breaking-news templates remain unchanged.
+
+Manual workflow dispatch previews all three boards only. Scheduled sends require the existing live Buffer mode and approved X channel. A separate durable ledger reserves each local-date/board key before submission; ambiguous delivery blocks replay. GitHub's repository-scoped token may not have source artifact download permission. If preview reports access failure, add a fine-grained token restricted to FPL-VORTEX-YOUTUBE-POST with Actions: Read as FDR_ARTIFACT_READER in the X repository. Never expose or paste credentials into logs. Existing BUFFER_X_API_KEY is reused.

@@ -1,8 +1,7 @@
 name: Mirror confirmed Telegram posts to X
 on:
   workflow_dispatch: {}
-  schedule:
-    - cron: '9,24,39,54 * * * *'
+  # Automatic Telegram editions are excluded from the approved X schedule.
 permissions:
   contents: read
 concurrency:
