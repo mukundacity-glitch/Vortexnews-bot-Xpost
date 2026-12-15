@@ -13,6 +13,7 @@ import requests
 from PIL import Image
 
 from src.x_delivery import PostReceipt
+from src import account_safety
 
 API = "https://api.buffer.com"
 UPLOAD = "https://uploads.buffer.com/uploads"
@@ -37,6 +38,10 @@ class BufferError(RuntimeError):
 
 class BufferRejected(BufferError):
     """Buffer explicitly rejected creation without creating an accepted post."""
+
+
+class BufferDeferred(BufferRejected):
+    """Local policy prevented any request. Leave the obligation queued."""
 
 
 def _card(path):
@@ -93,6 +98,8 @@ class BufferX:
         except requests.RequestException:
             raise BufferError(f"Buffer {label} request did not return a response") from None
         if not 200 <= r.status_code < 300:
+            if account_safety.enabled() and r.status_code in {401,403,429}:
+                account_safety.note_failure(r.status_code, getattr(r,"headers",{}).get("Retry-After"))
             if label == "publish" and r.status_code in {400, 401, 403, 404, 422, 429}:
                 raise BufferRejected(f"Buffer refused the publishing request (HTTP {r.status_code})")
             raise BufferError(f"Buffer {label} failed (HTTP {r.status_code})")
@@ -139,6 +146,28 @@ class BufferX:
         ids = [media_id] if isinstance(media_id, str) else list(media_id)
         if not 1 <= len(ids) <= 4 or len(set(ids)) != len(ids):
             raise BufferRejected("X requires one to four distinct images")
+        policy=account_safety.enabled()
+        if policy:
+            try:
+                account_safety.reserve(text)
+            except account_safety.Deferred as exc:
+                raise BufferDeferred(str(exc)) from None
+        try:
+            post=await self._submit_request(text,ids)
+        except BufferRejected:
+            if policy:
+                account_safety.outcome("rejected")
+                account_safety.note_failure()
+            raise
+        except Exception:
+            if policy:
+                account_safety.outcome("uncertain")
+            raise
+        if policy:
+            account_safety.outcome("accepted",post)
+        return post
+
+    async def _submit_request(self,text,ids):
         data = await self._gql(CREATE, {"channelId": CHANNEL, "text": text,
                                 "schedulingType": "automatic", "mode": "shareNow",
                                 "assets": [{"image": {"id": value}} for value in ids]}, "publish")

@@ -26,6 +26,7 @@ jobs:
       - name: Verify Telegram receipts and publish only to X
         env:
           BUFFER_X_API_KEY: ${{ secrets.BUFFER_X_API_KEY }}
+          X_ACCOUNT_POLICY_REQUIRED: 'true'
           TELEGRAM_X_ARTIFACT_READER: ${{ secrets.TELEGRAM_X_ARTIFACT_READER }}
           X_MIRROR_START_AT: ${{ vars.X_MIRROR_START_AT }}
         run: python -u -m src.telegram_mirror_worker

@@ -13,13 +13,13 @@ import tempfile
 from statistics import median
 from PIL import Image, ImageDraw, ImageFont
 from src import live_match_feed as feed
-from src.buffer_x import BufferX, BufferError, BufferRejected, receipt
+from src.buffer_x import BufferX, BufferError, BufferRejected, BufferDeferred, receipt
 from src.routine_policy import stamp,window,account_receipts,cap_reached,read_ledger,LEDGERS
 
 LEDGER="data/live_match_receipts.json"
 AGE=timedelta(hours=24)
-LIVE_GAP=timedelta(minutes=5)
-ROUTINE_GAP=timedelta(minutes=30)
+from src.account_safety import GAP as LIVE_GAP, hold as budget_hold
+ROUTINE_GAP=LIVE_GAP
 PENDING={"reserved","awaiting"}
 ACTIVE={"queued","retry"}
 
@@ -442,7 +442,7 @@ def allowed(now):
     if not window(now):
         return False
     pending,times=account_receipts(LEDGER)
-    if pending or cap_reached(now,times) or any(now-t<LIVE_GAP for t in times):
+    if pending or cap_reached(now,times) or budget_hold(now,times):
         return False
     news=json.loads(Path("data/posted_news.json").read_text()) if Path("data/posted_news.json").exists() else {}
     if news.get("cooldown_until") and stamp(news["cooldown_until"])>now:
@@ -511,6 +511,13 @@ async def publish(state,client,save=checkpoint,guard=allowed,clock=now_utc):
             save(state); return False
         try:
             result=await client.submit(caption,asset)
+        except BufferDeferred as exc:
+            row["status"]="rejected"
+            for k in keys:
+                state[k].update(status="retry",reason=str(exc),retry_at=(clock()+LIVE_GAP).isoformat())
+            save(state)
+            print(f"[X POLICY] Match facts retained while fresh: {exc}")
+            return False
         except BufferRejected:
             row["status"]="rejected"
             for k in keys:
