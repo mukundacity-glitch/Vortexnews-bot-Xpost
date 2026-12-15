@@ -457,7 +457,8 @@ def render(state,keys,path):
 
 
 def allowed(now):
-    if not window(now):
+    from src.routine_policy import availability_hold
+    if availability_hold(now) or not window(now):
         return False
     pending,times=account_receipts(LEDGER)
     if pending or cap_reached(now,times) or budget_hold(now,times):
