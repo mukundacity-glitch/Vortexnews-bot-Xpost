@@ -176,7 +176,7 @@ def press_board(boot,fixtures,now,deadline):
     return {"gw":gw,"deadline":deadline.isoformat(),"clubs":rows}
 
 
-def make_plans(boot,fixtures,state,legacy,now,fetch=fm.fetch_confirmed):
+def make_plans(boot,fixtures,state,legacy,now,fetch=fm.fetch_confirmed,press_fetch=None):
     day=local_day(now); plans={}
     transfer=transfer_rows(boot,state,legacy,now,fetch)
     # Fixed morning target; late runs recover still-fresh deals collected by 07:00.
@@ -194,6 +194,8 @@ def make_plans(boot,fixtures,state,legacy,now,fetch=fm.fetch_confirmed):
         if start-GAP<=now<=end and not sent(state,key):
             try:
                 board=press_board(boot,fixtures,now,deadline)
+                if press_fetch is not None:
+                    board["manager_reports"]=press_fetch(board,now)
                 expires=min([end]+[stamp(r["source_at"])+AGE for c in board["clubs"] for r in c["updates"]])
                 plans["press"]={"key":key,"start":start.isoformat(),"end":end.isoformat(),"expires":expires.isoformat(),"data":board}
             except (KeyError,TypeError,ValueError,AttributeError) as exc:
@@ -295,7 +297,8 @@ async def run():
         print(f"::warning::Official FPL snapshot unavailable ({type(exc).__name__}); independent FotMob transfers still eligible")
         boot,fixtures=None,None
     p=Path("data/posted_news.json");legacy=json.loads(p.read_text()) if p.exists() else {}
-    now=clock();plans=make_plans(boot,fixtures,state,legacy,now)
+    from src.press_editorial_state import load as load_press
+    now=clock();plans=make_plans(boot,fixtures,state,legacy,now,press_fetch=load_press)
     checkpoint(state)
     if not enabled:return
     for kind in ("press","transfer","price"):
