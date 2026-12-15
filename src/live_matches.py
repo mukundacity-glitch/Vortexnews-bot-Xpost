@@ -24,6 +24,39 @@ PENDING={"reserved","awaiting"}
 ACTIVE={"queued","retry"}
 
 
+# Editorial selection only; fixture IDs and names come from each season's FPL feed.
+CLUB_ALIASES=(
+    frozenset(("man utd","man united","manchester united")),
+    frozenset(("man city","manchester city")),
+    frozenset(("arsenal",)),
+    frozenset(("liverpool",)),
+    frozenset(("brighton","brighton and hove albion","brighton hove albion")),
+    frozenset(("hull","hull city")),
+)
+
+
+def club_priority(clubs):
+    labels={feed.norm(name) for name in clubs}
+    for i,aliases in enumerate(CLUB_ALIASES):
+        if labels & aliases:
+            return 0 if i==0 else 1
+    return None
+
+
+def apply_live_scope(state):
+    """Retire unselected, unsent obligations; keep observations and receipt history."""
+    for row in state.values():
+        if row.get("status") not in ACTIVE or row.get("kind") not in {"event","correction","ft","fact"}:
+            continue
+        meta=state.get("_"+row.get("group",""),{})
+        priority=club_priority(meta.get("clubs",[]))
+        if priority is None:
+            row["status"]="outside_editorial_scope"
+        else:
+            row["editorial_priority"]=priority
+    return state
+
+
 def season(boot):
     return min(stamp(e["deadline_time"]) for e in boot["events"]).date().isoformat()
 
@@ -222,7 +255,7 @@ def standout(f,stats,minute,teams,fixtures,state,season_id):
     return {"rank":best[0],"metric":best[1],"side":best[2],"value":best[3],"text":best[4],"streak":best[5]}
 
 
-def observe(boot,fixtures,rich,state,now):
+def observe(boot,fixtures,rich,state,now,*,selected_only=False):
     season_id=season(boot)
     teams={t["id"]:t for t in boot["teams"]}
     players={p["id"]:p for p in boot["elements"]}
@@ -247,6 +280,11 @@ def observe(boot,fixtures,rich,state,now):
         meta={"status":"observation","kind":"match","group":group,"gw":f["event"],"season":season_id,
               "at":observed,"expires":exp.isoformat(),"score":score,"scoreline":scoreline,"clubs":clubs,
               "stats":stats,"rich":snapshot,"final":feed.final(f),"minute":minute,"kickoff":f["kickoff_time"],"snapshot_at":now.isoformat()}
+        if selected_only and club_priority(clubs) is None:
+            # Retain league-wide statistics for historical comparisons and the
+            # all-fixture gameweek recap, but do not create standalone posts.
+            state[meta_key]={**meta,"event_keys":prev.get("event_keys",[])}
+            continue
         current=set()
         for (kind,side,pid),count in feed.counts(f).items():
             if kind not in {"goals_scored","assists","own_goals"} or pid not in players:
@@ -336,6 +374,8 @@ def observe(boot,fixtures,rich,state,now):
     for row in state.values():
         if row.get("status") in ACTIVE and not fresh(row,now):
             row["status"]="expired"
+    if selected_only:
+        apply_live_scope(state)
     return state
 
 
@@ -355,7 +395,9 @@ def pick(state,now):
     if not groups:
         return []
     # Finish all fixture batches before the GW summary; oldest source obligations first.
-    group=min(groups,key=lambda g:(all(state[k]["kind"]=="summary" for k in groups[g]),min(state[k]["at"] for k in groups[g]),g))
+    group=min(groups,key=lambda g:(all(state[k]["kind"]=="summary" for k in groups[g]),
+                                   min(state[k].get("editorial_priority",1) for k in groups[g]),
+                                   min(state[k]["at"] for k in groups[g]),g))
     return sorted(groups[group],key=lambda k:({"event":0,"correction":1,"ft":2,"fact":3,"summary":4}[state[k]["kind"]],k))
 
 
@@ -600,7 +642,7 @@ def collect():
         feed.final(f) and state.get("_"+key_for(season(boot),f),{}).get("final") and
         len(state.get("_"+key_for(season(boot),f),{}).get("rich",{}).get("stats",{}))>=len(feed.METRICS))]
     richer=feed.enrich(targets,teams,now,key)
-    observe(boot,fixtures,richer,state,now_utc())
+    observe(boot,fixtures,richer,state,now_utc(),selected_only=True)
     # Fetch current official GW point leaders. Provisional points are labeled.
     for k,row in list(state.items()):
         if row.get("kind")!="summary" or row.get("status") not in ACTIVE or not fresh(row,now_utc()):
@@ -629,6 +671,10 @@ if __name__=="__main__":
         collect()
     else:
         state=read_ledger(LEDGER)
+        # Reapply scope even if collection failed this tick. Never alter in-flight
+        # receipts; reconcile previously submitted posts normally.
+        apply_live_scope(state)
+        checkpoint(state)
         news_path=Path("data/posted_news.json")
         news=json.loads(news_path.read_text(encoding="utf-8")) if news_path.exists() else {}
         if args.action=="priority" and not priority_due(state,news,now_utc()):
