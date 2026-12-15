@@ -25,23 +25,12 @@ ACTIVE={"queued","retry"}
 
 
 # Editorial selection only; fixture IDs and names come from each season's FPL feed.
-CLUB_ALIASES=(
-    frozenset(("man utd","man united","manchester united")),
-    frozenset(("man city","manchester city")),
-    frozenset(("arsenal",)),
-    frozenset(("liverpool",)),
-    frozenset(("brighton","brighton and hove albion","brighton hove albion")),
-    frozenset(("hull","hull city")),
-    frozenset(("chelsea","chelsea fc")),
-)
+UNITED_ALIASES=frozenset(("man utd","man united","manchester united","manchester united fc"))
 
 
 def club_priority(clubs):
     labels={feed.norm(name) for name in clubs}
-    for i,aliases in enumerate(CLUB_ALIASES):
-        if labels & {feed.norm(alias) for alias in aliases}:
-            return 0 if i==0 else 1
-    return None
+    return 0 if labels & {feed.norm(alias) for alias in UNITED_ALIASES} else None
 
 
 def apply_live_scope(state):
@@ -402,60 +391,41 @@ def pick(state,now):
     return sorted(groups[group],key=lambda k:({"event":0,"correction":1,"ft":2,"fact":3,"summary":4}[state[k]["kind"]],k))
 
 
-LIVE_DAILY_LIMIT=2
-LIVE_WEEKLY_LIMIT=4
-UNITED_BUFFER=timedelta(minutes=20)
+MAX_FIXTURE_POSTS=3
+MAX_LIVE_ALERTS=2
 
 
-def receipt_budget(state,now):
-    """Count original fixture batches, not cards/events; GW summaries are separate."""
-    all_times=[]; other_times=[]
-    for row in state.values():
-        if row.get("kind")!="receipt" or row.get("status") not in {"sent","reserved","awaiting"}:
-            continue
-        items=[state.get(k,{}) for k in row.get("items",[])]
-        if not items or all(r.get("kind")=="summary" for r in items):
-            continue
-        at=stamp(row.get("sent_at") or row["at"])
-        if at>now:
-            continue
-        all_times.append(at)
-        if not any(r.get("editorial_priority")==0 or club_priority(state.get("_"+r.get("group",""),{}).get("clubs",[]))==0 for r in items):
-            other_times.append(at)
-    def room(times,daily,weekly):
-        return (sum(now-t<timedelta(hours=24) for t in times)<daily
-                and sum(t.astimezone(ET).date()==now.astimezone(ET).date() for t in times)<daily
-                and sum(now-t<timedelta(days=7) for t in times)<weekly)
-    # Retain one potential daily/weekly slot for Manchester United.
-    return room(all_times,LIVE_DAILY_LIMIT,LIVE_WEEKLY_LIMIT),room(other_times,LIVE_DAILY_LIMIT-1,LIVE_WEEKLY_LIMIT-1)
+def fixture_post_count(state,group):
+    """Count original submitted batches, not individual goals or images."""
+    return sum(row.get("kind")=="receipt" and row.get("status") in {"sent","reserved","awaiting"}
+               and any(state.get(k,{}).get("group")==group for k in row.get("items",[]))
+               for row in state.values())
 
 
 def editorial_view(state,now):
-    """Only ready, budgeted fixture batches compete with the whole-GW recap."""
+    """Hold fact-only live alerts and reserve one of three posts for full time."""
     view={k:dict(v) for k,v in state.items()}
-    total_room,other_room=receipt_budget(state,now)
-    united_ready=False
+    ready_groups=set()
     for row in state.values():
-        if row.get("editorial_priority")!=0 or row.get("status") not in ACTIVE or not fresh(row,now):
+        if row.get("status") not in ACTIVE or not fresh(row,now):
             continue
         if row.get("retry_at") and stamp(row["retry_at"])>now:
             continue
-        meta=state.get("_"+row["group"],{})
-        if meta.get("final") or now-stamp(row["at"])>=UNITED_BUFFER:
-            united_ready=True
-            break
+        if row.get("kind") not in {"event","correction","ft"}:
+            continue
+        ready_groups.add(row["group"])
     for row in view.values():
         if row.get("status") not in ACTIVE or row.get("kind") not in {"event","correction","ft","fact"}:
             continue
-        priority=row.get("editorial_priority")
-        # Historical generic observer remains useful for league-wide diagnostics.
-        # The production collect and CLI always set editorial priority.
-        if priority is None:
+        # Production collection and CLI mark every eligible fixture explicitly.
+        # Keep the generic observer available for diagnostics and existing tests.
+        if row.get("editorial_priority") is None:
             continue
-        meta=state.get("_"+row["group"],{})
-        united=priority==0
-        ready=meta.get("final") or (united and united_ready) or (not united and united_ready)
-        if not total_room or not ready or (not united and not other_room and not united_ready):
+        group=row["group"]
+        meta=state.get("_"+group,{})
+        count=fixture_post_count(state,group)
+        limit=MAX_FIXTURE_POSTS if meta.get("final") else MAX_LIVE_ALERTS
+        if club_priority(meta.get("clubs",[])) is None or count>=limit or group not in ready_groups:
             row["status"]="editorial_hold"
     return view
 
@@ -493,6 +463,12 @@ def render(state,keys,path):
     item=state[keys[0]]; meta=state["_"+item["group"]]; gw=item["gw"]
     summary=meta["kind"]=="summary"
     lines=[state[k]["text"] for k in keys]
+    if not summary and meta.get("final") and item.get("editorial_priority")==0:
+        # Final board is complete even if earlier goals were already published.
+        current=[state[k]["text"] for k in meta.get("event_keys",[]) if k in state]
+        facts=[r["text"] for r in state.values() if r.get("group")==item["group"] and r.get("kind")=="fact"
+               and r.get("status") not in {"retracted","outside_editorial_scope"}]
+        lines=list(dict.fromkeys(current+lines+facts))
     if summary:
         rows=meta["rows"]; height=max(960,250+len(rows)*70+360)
     else:
@@ -589,17 +565,6 @@ async def finish(client,state,batch,save,result=None):
     for k in row["items"]:
         state[k]["status"]="delivered"
         state[k]["batch"]=batch
-    # A completed recap supersedes remaining fixture-only alerts for this GW.
-    # Preserve records; do not falsely mark individual alerts as published.
-    for k in row["items"]:
-        item=state[k]
-        if item.get("kind")=="summary":
-            prefix=item["group"].split(":gw:")[0]+":fixture:"
-            for queued in state.values():
-                if (queued.get("status") in ACTIVE and queued.get("gw")==item["gw"]
-                        and queued.get("group","").startswith(prefix)
-                        and queued.get("kind") in {"event","correction","ft","fact"}):
-                    queued["status"]="superseded_by_gw_summary"
     save(state)
     print("Confirmed live match post:",link.url)
     return True
@@ -692,7 +657,7 @@ def priority_due(state,news,now):
     """
     if any(r.get("status") in PENDING for r in state.values()):
         return True
-    queued=[r for r in state.values() if r.get("status") in ACTIVE and fresh(r,now)]
+    queued=[r for r in editorial_view(state,now).values() if r.get("status") in ACTIVE and fresh(r,now)]
     if not queued or now-min(stamp(r["at"]) for r in queued)<timedelta(minutes=20):
         return False
     news_times=[stamp(r["last_updated"]) for r in news.get("stories",{}).values()
