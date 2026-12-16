@@ -61,3 +61,19 @@ jobs:
         env:
           REQUIREMENTS_FILE: ${{ matrix.requirements }}
         run: python -m pip_audit -r "$REQUIREMENTS_FILE" --progress-spinner off --format columns
+
+  workflow-static:
+    name: GitHub Actions workflow syntax and expressions
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install pinned Actions workflow linter
+        run: go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+      - name: Validate all workflow YAML and expressions
+        # Scope this job to Actions syntax and expression checks. Shell/Python
+        # behavior is covered separately by the existing regression workflows.
+        run: '"$(go env GOPATH)/bin/actionlint" -color -shellcheck= -pyflakes='
