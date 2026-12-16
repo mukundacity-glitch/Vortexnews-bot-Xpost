@@ -33,6 +33,7 @@ on:
       - 'tests/test_draft_release.py'
       - 'src/six_differentials.py'
       - 'src/player_radar.py'
+      - 'src/rendering/radar.py'
       - 'src/gameweek_review.py'
       - 'src/wildcard_fixture_intelligence.py'
       - 'tests/test_wildcard_fixture_intelligence.py'
@@ -215,7 +216,7 @@ jobs:
           if-no-files-found: error
 
   player-radar-preview:
-    if: github.event_name == 'pull_request' && github.head_ref == 'feature/daily-player-radar' && github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name == 'pull_request' && (github.head_ref == 'feature/daily-player-radar' || startsWith(github.head_ref, 'fix/radar-')) && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 12
     permissions:
