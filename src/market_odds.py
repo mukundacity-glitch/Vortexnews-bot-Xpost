@@ -14,6 +14,8 @@ import requests
 
 ODDS_URL = "https://api.the-odds-api.com/v4/sports/soccer_epl/odds/"
 SOLIO_URL = "https://fpl.solioanalytics.com/api/data/latest.md"
+MARKET_MAX_AGE = timedelta(minutes=30)
+MARKET_REPORT_KINDS = frozenset({"projected_pre", "projected_after", "players"})
 
 
 # Copied from DO_NOT_DELETE.ipynb market-model cell; math replaces NumPy.

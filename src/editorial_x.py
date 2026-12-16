@@ -20,6 +20,7 @@ from pathlib import Path
 from PIL import Image
 from src.buffer_x import CHANNEL, BufferX, BufferDeferred, BufferRejected, BufferError, receipt
 from src.routine_policy import read_ledger, routine_send_allowed, stamp
+from src.market_odds import MARKET_MAX_AGE, MARKET_REPORT_KINDS
 from src.weekly_xg import api, download, MAX_ZIP
 
 LEDGER = "data/editorial_x_receipts.json"
@@ -59,6 +60,8 @@ def checkpoint(state):
 def expiry(job):
     generated = stamp(job["generated_at"])
     end = generated + AGES[job["kind"]]
+    if job["kind"] in MARKET_REPORT_KINDS and job.get("market_as_of"):
+        end = min(end, stamp(job["market_as_of"]) + MARKET_MAX_AGE)
     if job.get("cutoff"):
         cutoff = stamp(job["cutoff"])
         if job["kind"] in DEADLINE_REPORTS:
@@ -74,6 +77,9 @@ def eligible(job, state, now):
     if not re.fullmatch(r"[A-Za-z0-9:_-]+", key):
         return False
     generated = stamp(job["generated_at"])
+    if job["kind"] in MARKET_REPORT_KINDS:
+        if not job.get("market_as_of") or stamp(job["market_as_of"]) > generated:
+            return False
     # Actual release timing belongs to the single production account scheduler.
     # An expired/conflicting draft reservation does not invalidate verified facts.
     if not CUTOVER <= generated <= now < expiry(job) or now < stamp(job["target"]):

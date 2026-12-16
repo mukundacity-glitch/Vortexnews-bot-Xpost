@@ -119,3 +119,14 @@ def test_editorial_mismatched_post_id_stays_pending():
         asyncio.run(reconcile(None, row, state, save=lambda _: pytest.fail("must not save"),
             result={"id": "other", "channelId": CHANNEL, "channelService": "twitter", "status": "error"}))
     assert row["status"] == "awaiting"
+
+
+@pytest.mark.parametrize("kind", ["projected_pre", "projected_after", "players"])
+def test_market_artifact_expiry_uses_actual_quote_timestamp(kind):
+    row = job(kind, cutoff=(NOW+timedelta(hours=2)).isoformat(),
+              market_as_of=(NOW-timedelta(minutes=29)).isoformat())
+    assert eligible(row, {}, NOW)
+    assert expiry(row) == NOW+timedelta(minutes=1)
+    assert not eligible(row, {}, NOW+timedelta(minutes=1))
+    assert not eligible({k:v for k,v in row.items() if k!="market_as_of"}, {}, NOW)
+    assert not eligible({**row,"market_as_of":NOW.isoformat()}, {}, NOW)

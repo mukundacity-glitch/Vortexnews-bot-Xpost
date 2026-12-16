@@ -15,10 +15,10 @@ import requests
 from src.fpl_feed import MATCH_HISTORY_PATH, fetch_analysis_snapshot
 from src.market_odds import (
     _aggregate_h2h, _aggregate_total, _team_key, _utc, fetch_market_odds,
-    fetch_solio_reference,
+    fetch_solio_reference, MARKET_MAX_AGE,
 )
 
-MAX_AGE = timedelta(minutes=30)
+MAX_AGE = MARKET_MAX_AGE
 
 
 def poisson(rate):
