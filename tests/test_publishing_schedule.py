@@ -53,3 +53,47 @@ def test_live_schedule_keeps_all_dedicated_workers_and_recovery():
         assert "python -u -m " + command in workflow
     assert "python -u main.py" in workflow
     assert "python main.py --draft-only" in workflow
+
+
+def test_generator_completion_recovers_only_trusted_scheduled_main_ticks():
+    from pathlib import Path
+    workflow = Path(".github/workflows/bot.yml").read_text()
+    assert 'cron: "3,13,23,33,43,53 * * * *"' in workflow
+    assert 'workflows: ["Central FPL draft scheduler", "Weekly XG eight-report generation"]' in workflow
+    assert 'types: [completed]' in workflow and 'branches: [main]' in workflow
+    run_bot = workflow.split("  run-bot:\n", 1)[1]
+    admission = run_bot.split("    steps:", 1)[0]
+    for condition in (
+        "github.event.workflow_run.event == 'schedule'",
+        "github.event.workflow_run.conclusion == 'success'",
+        "github.event.workflow_run.head_branch == 'main'",
+        "github.event.workflow_run.head_repository.full_name == github.repository",
+        "vars.BOT_PAUSED != 'true'",
+    ):
+        assert condition in admission
+    assert "group: fpl-vortex-bot" in admission
+    assert "cancel-in-progress: false" in admission
+    assert "(github.event_name == 'workflow_run' || inputs.production_tick)" in run_bot
+    assert run_bot.count("(github.event_name == 'schedule' || github.event_name == 'workflow_run' || inputs.production_tick == true)") == 6
+    assert "ref: main" in run_bot
+
+
+@pytest.mark.parametrize("event,production_tick,pending,expected", [
+    ("workflow_run", "true", None, "false"),
+    ("workflow_run", "true", {"id": "old"}, "true"),
+    ("workflow_dispatch", "false", None, "true"),
+])
+def test_production_tick_routes_recovery_without_legacy_poll(tmp_path, monkeypatch, event, production_tick, pending, expected):
+    import json
+    from src.publishing_schedule import main
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "posted_news.json").write_text(json.dumps({"buffer_x_pending": pending}))
+    output = tmp_path / "github-output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    monkeypatch.setenv("GITHUB_EVENT_NAME", event)
+    monkeypatch.setenv("PRODUCTION_TICK", production_tick)
+    monkeypatch.setenv("VERIFICATION_RECOVERY_COMPLETE", "true")
+    monkeypatch.setenv("CONFIGURED_BUFFER_MODE", "live")
+    main()
+    assert output.read_text().splitlines() == ["mode=live", "legacy_required=" + expected]
