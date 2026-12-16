@@ -18,7 +18,7 @@ from io import BytesIO
 from pathlib import Path
 
 from PIL import Image
-from src.buffer_x import BufferX, BufferDeferred, BufferRejected, BufferError, receipt
+from src.buffer_x import CHANNEL, BufferX, BufferDeferred, BufferRejected, BufferError, receipt
 from src.routine_policy import read_ledger, routine_send_allowed, stamp
 from src.weekly_xg import api, download, MAX_ZIP
 
@@ -151,6 +151,18 @@ async def reconcile(client, row, state, save=checkpoint, result=None):
     if not row.get("buffer_id"):
         raise BufferError("Uncertain editorial submission; inspect Buffer before retry")
     result = result if result is not None else await client.fetch(row["buffer_id"])
+    # A verified terminal rejection is not an unresolved submission. Preserve
+    # the failed edition and content key, but release the shared pending hold.
+    # Unknown IDs/channels must remain pending for manual reconciliation.
+    if (result.get("id") == row["buffer_id"]
+            and result.get("channelId") == CHANNEL
+            and result.get("channelService") == "twitter"
+            and result.get("status") == "error"):
+        row["status"] = "needs_review"
+        save(state)
+        raise BufferError("Buffer reported editorial rejection; inspect before retry")
+    if result.get("id") != row["buffer_id"]:
+        raise BufferError("Buffer returned no matching editorial post")
     link = receipt(result)
     if not link:
         print("Editorial X receipt pending; no replay")
