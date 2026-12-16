@@ -12,7 +12,7 @@ from src.account_safety import GAP, DAILY, WEEKLY, hold as budget_hold
 LIVE_LEDGER = "data/live_match_receipts.json"
 AVAILABILITY_LEDGER = "data/daily_availability_receipts.json"
 DIGEST_LEDGER = "data/conditional_digest_receipts.json"
-LEDGERS = ("data/fdr_x_receipts.json", "data/xg8_receipts.json", "data/telegram_x_mirror.json", LIVE_LEDGER, AVAILABILITY_LEDGER, DIGEST_LEDGER)
+LEDGERS = ("data/fdr_x_receipts.json", "data/xg8_receipts.json", "data/telegram_x_mirror.json", LIVE_LEDGER, AVAILABILITY_LEDGER, DIGEST_LEDGER, "data/editorial_x_receipts.json")
 
 
 def stamp(value):
