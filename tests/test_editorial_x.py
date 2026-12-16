@@ -78,3 +78,44 @@ def test_production_schedule_and_safe_manual_tick():
     assert 'python -u -m src.editorial_x' in workflow
     assert "vars.DRY_RUN != 'true'" in workflow
     assert "vars.VERIFICATION_RECOVERY_COMPLETE == 'true'" in workflow
+
+
+@pytest.mark.parametrize("matching", [True, False])
+def test_terminal_editorial_receipt_releases_only_verified_rejections(tmp_path, monkeypatch, matching):
+    from copy import deepcopy
+    from src.buffer_x import CHANNEL, BufferError
+    from src.editorial_x import reconcile
+    from src.routine_policy import account_receipts
+    monkeypatch.chdir(tmp_path)
+    Path("data").mkdir()
+    key = job()["key"]
+    row = {"status": "awaiting", "buffer_id": "buffer-1",
+           "content_key": job()["content_key"]}
+    state = {key: row}
+    saved = []
+
+    def save(value):
+        saved.append(deepcopy(value))
+        Path(LEDGER).write_text(json.dumps(value))
+
+    save(state)
+    assert account_receipts()[0]
+    result = {"id": "buffer-1", "channelId": CHANNEL if matching else "wrong",
+              "channelService": "twitter", "status": "error"}
+    with pytest.raises(BufferError):
+        asyncio.run(reconcile(None, row, state, save=save, result=result))
+    assert row["status"] == ("needs_review" if matching else "awaiting")
+    assert account_receipts()[0] is not matching
+    assert not eligible(job(), state, NOW)
+    assert len(saved) == (2 if matching else 1)
+
+
+def test_editorial_mismatched_post_id_stays_pending():
+    from src.buffer_x import CHANNEL, BufferError
+    from src.editorial_x import reconcile
+    row = {"status": "awaiting", "buffer_id": "expected"}
+    state = {"test": row}
+    with pytest.raises(BufferError, match="no matching"):
+        asyncio.run(reconcile(None, row, state, save=lambda _: pytest.fail("must not save"),
+            result={"id": "other", "channelId": CHANNEL, "channelService": "twitter", "status": "error"}))
+    assert row["status"] == "awaiting"
