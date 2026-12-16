@@ -137,7 +137,7 @@ def plan(snapshot, state, now, *, preview=False):
             price_target+timedelta(minutes=20),int(event["event_id"]) if event else None)
     if not preview and event and local.weekday() != 4:
         radar_start = datetime.combine(local.date(), time(11, 30), ET)
-        radar_end = min(radar_start + timedelta(minutes=20), event["deadline"])
+        radar_end = min(radar_start + timedelta(minutes=90), event["deadline"])
         recent_radar = any(
             key.startswith("radar:") and isinstance(receipt, dict) and receipt.get("generated_at")
             and abs(now - _utc(receipt["generated_at"])) < timedelta(hours=3)
