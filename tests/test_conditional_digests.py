@@ -136,3 +136,34 @@ def test_retired_individual_and_manual_mirror_routes(monkeypatch):
     assert superseded_digest(Mock(caption="12/32 Price Change Watch"))
     assert superseded_digest(Mock(caption="13/32 Press Conference"))
     assert not superseded_digest(Mock(caption="3/32 Captaincy board"))
+
+
+
+def test_terminal_digest_receipt_releases_hold_without_replay(tmp_path, monkeypatch):
+    from src.buffer_x import BufferError
+    monkeypatch.chdir(tmp_path)
+    Path("data").mkdir()
+    state = {}
+    plans = d.make_plans(None, None, state, {}, NOW, lambda n: [deal("A", "Loan")])
+    plan = plans["transfer"]
+    key = plan["key"]
+    state[key] = {"status": "awaiting", "buffer_id": "buffer", "kind": "transfer"}
+    def save(s):
+        Path(d.LEDGER).write_text(json.dumps(s))
+    save(state)
+    assert d.account_receipts()[0]
+    result = {"id": "buffer", "channelId": CHANNEL, "channelService": "twitter", "status": "error"}
+    for invalid in ({**result, "id": "wrong"}, {**result, "channelId": "wrong"}):
+        with pytest.raises(BufferError):
+            asyncio.run(d.reconcile(None, state, key, save, invalid))
+        assert state[key]["status"] == "awaiting"
+        assert d.account_receipts()[0]
+    with pytest.raises(BufferError, match="digest rejection"):
+        asyncio.run(d.reconcile(None, state, key, save, result))
+    assert state[key]["status"] == "needs_review"
+    assert not d.sent(state, key)
+    assert not d.account_receipts()[0]
+    assert not d.valid(plan, NOW, state)
+    assert not d.reserved(NOW, state)
+    assert not asyncio.run(d.publish(Mock(), state, "transfer", plan, save, lambda *_: True, lambda: NOW))
+    assert "transfer" not in d.make_plans(None, None, state, {}, NOW, lambda n: [deal("A", "Loan")])

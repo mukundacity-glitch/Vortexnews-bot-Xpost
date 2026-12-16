@@ -12,7 +12,7 @@ import tempfile
 
 from src import official_news, fotmob_confirmed as fm, live_match_feed
 from src.account_safety import GAP,hold
-from src.buffer_x import BufferX,BufferError,BufferRejected,BufferDeferred,receipt
+from src.buffer_x import CHANNEL, BufferX,BufferError,BufferRejected,BufferDeferred,receipt
 from src.routine_policy import ET,account_receipts,cap_reached,read_ledger,stamp,window,matchday
 from src.fpl_deadline import next_fpl_deadline
 
@@ -49,6 +49,11 @@ def checkpoint(state):
 
 def sent(state,key):
     return state.get(key,{}).get("status")=="sent"
+
+
+def closed(state,key):
+    """Sent or definitively rejected: never automatically replay this edition."""
+    return sent(state,key) or state.get(key,{}).get("status")=="needs_review"
 
 
 def transfer_rows(boot,state,legacy,now,fetch=fm.fetch_confirmed):
@@ -185,7 +190,7 @@ def make_plans(boot,fixtures,state,legacy,now,fetch=fm.fetch_confirmed,press_fet
     # Fixed morning target; late runs recover still-fresh deals collected by 07:00.
     morning=at_local(now,7)
     candidates=[r for r in transfer if stamp(r["published"])<=morning]
-    if candidates and not sent(state,"transfer:"+day):
+    if candidates and not closed(state,"transfer:"+day):
         plans["transfer"]={"key":"transfer:"+day,"start":morning.isoformat(),"end":at_local(now,20).isoformat(),
                           "expires":min(stamp(r["published"])+AGE for r in candidates).isoformat(),"data":candidates}
     deadline=next_fpl_deadline(boot,now=now) if boot is not None else None
@@ -194,7 +199,7 @@ def make_plans(boot,fixtures,state,legacy,now,fetch=fm.fetch_confirmed,press_fet
         event=next(e for e in boot["events"] if stamp(e["deadline_time"])==deadline)
         first=min(stamp(e["deadline_time"]) for e in boot["events"])
         key=f"press:{first.date()}:{event['id']}"
-        if start-GAP<=now<=end and not sent(state,key):
+        if start-GAP<=now<=end and not closed(state,key):
             try:
                 board=press_board(boot,fixtures,now,deadline)
                 if press_fetch is not None:
@@ -204,7 +209,7 @@ def make_plans(boot,fixtures,state,legacy,now,fetch=fm.fetch_confirmed,press_fet
             except (KeyError,TypeError,ValueError,AttributeError) as exc:
                 print(f"::warning::Deadline data unavailable ({type(exc).__name__}); independent deals remain eligible")
     # A projection is routine content, not breaking news. Keep existing matchday hold.
-    if boot is not None and at_local(now,18)-GAP<=now<at_local(now,20) and not matchday(fixtures,now) and not sent(state,"price:"+day):
+    if boot is not None and at_local(now,18)-GAP<=now<at_local(now,20) and not matchday(fixtures,now) and not closed(state,"price:"+day):
         try:
             board=projections(boot,now)
             if new_price(board,state):
@@ -218,7 +223,7 @@ def make_plans(boot,fixtures,state,legacy,now,fetch=fm.fetch_confirmed,press_fet
 
 
 def valid(plan,now,state,lead=timedelta(0)):
-    return not sent(state,plan["key"]) and stamp(plan["start"])-lead<=now<min(stamp(plan["end"]),stamp(plan["expires"]))
+    return not closed(state,plan["key"]) and stamp(plan["start"])-lead<=now<min(stamp(plan["end"]),stamp(plan["expires"]))
 
 
 def reserved(now,state,kind=None):
@@ -251,6 +256,15 @@ async def reconcile(client,state,key,save=checkpoint,result=None):
     if not row.get("buffer_id"):
         raise BufferError("Uncertain digest reservation; reconcile manually")
     result=result if result is not None else await client.fetch(row["buffer_id"])
+    # An explicit rejection of this exact post is terminal, not pending.
+    # Keep the original receipt and do not blindly replay the failed content.
+    if (result.get("id") == row["buffer_id"] and result.get("channelId") == CHANNEL
+            and result.get("channelService") == "twitter" and result.get("status") == "error"):
+        row["status"] = "needs_review"
+        save(state)
+        raise BufferError("Buffer reported digest rejection; inspect before retry")
+    if result.get("id") != row["buffer_id"]:
+        raise BufferError("Buffer returned no matching digest post")
     link=receipt(result)
     if not link:
         print("Digest receipt pending; no new submission")
@@ -263,7 +277,7 @@ async def reconcile(client,state,key,save=checkpoint,result=None):
 
 async def publish(client,state,kind,plan,save=checkpoint,check=guard,now_fn=clock,renderer=None):
     now=now_fn();key=plan["key"]
-    if not check(now,state,plan) or sent(state,key):
+    if not check(now,state,plan) or closed(state,key):
         return False
     if renderer is None:
         from src.rendering.conditional_digests import render
