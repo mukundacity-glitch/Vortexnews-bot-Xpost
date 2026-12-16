@@ -145,6 +145,9 @@ def execute(jobs,state,root,handler,*,clock=now_utc,preview=False):
                     receipt["market_refreshed_at"] = checked.isoformat()
                 if kind == "press" and receipt["release_status"] == "reserved":
                     receipt["verified_press_report_at"] = job["verified_press_report_at"]
+                if refresh and previous_draft in release_receipts:
+                    # The replacement occupies the original slot exactly once.
+                    release_receipts.remove(previous_draft)
                 release_receipts.append(receipt)
             if kind == "radar" and outcome is not None:
                 receipt["player_ids"] = outcome["player_ids"]
@@ -165,7 +168,13 @@ def execute(jobs,state,root,handler,*,clock=now_utc,preview=False):
             # Do not expose API keys or private request URLs in logs.
             error_type = type(exc).__name__
             if not preview:
-                state.setdefault("pending", {})[job["key"]] = {**job, "last_error": error_type}
+                pending = {**job, "last_error": error_type}
+                if refresh and previous_draft.get("release_status") == "awaiting_verified_press_report":
+                    # Retain the old source time and pending press state if a
+                    # recovery fetch fails; do not restart the refresh budget.
+                    pending = {**previous_draft, **job, "last_error": "awaiting_verified_press_report",
+                               "refresh_error": error_type}
+                state.setdefault("pending", {})[job["key"]] = pending
             results.append({**job,"status":"retry_required","error_type":error_type})
     return results
 
@@ -344,14 +353,23 @@ def main():
     # Only scheduled runs may refresh; previews/push diagnostics remain unchanged.
     if not preview and os.getenv("GITHUB_EVENT_NAME") == "schedule" and not (args.price_only or args.radar_only):
         from src.routine_policy import read_ledger
-        editorial_receipts = read_ledger("data/editorial_x_receipts.json")
+        try:
+            editorial_receipts = read_ledger("data/editorial_x_receipts.json")
+        except (ValueError, OSError, TypeError) as exc:
+            print(f"::warning::Market refresh unavailable: unreadable delivery ledger ({type(exc).__name__})")
     jobs = integrated_preview_jobs(snapshot, now) if args.preview_all else plan(
         snapshot, state, now, preview=preview, editorial_receipts=editorial_receipts)
     if any(job.get("market_refresh") for job in jobs):
         from src.routine_policy import account_receipts, cap_reached, matchday
         from src.account_safety import hold
-        pending, times = account_receipts()
-        if pending or cap_reached(now, times) or hold(now, times) or matchday(snapshot["fixtures"], now):
+        try:
+            pending, times = account_receipts()
+            allowed = not (pending or cap_reached(now, times) or hold(now, times)
+                           or matchday(snapshot["fixtures"], now))
+        except (ValueError, OSError, TypeError, KeyError, AttributeError) as exc:
+            print(f"::warning::Market refresh unavailable: account/fixture state ({type(exc).__name__})")
+            allowed = False
+        if not allowed:
             print("Market refresh deferred by existing account or matchday policy")
             jobs = [job for job in jobs if not job.get("market_refresh")]
     if args.price_only or args.radar_only:

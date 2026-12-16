@@ -95,14 +95,18 @@ def market_refresh_due(kind, key, prior, target, cutoff, now, editorial_receipts
             or now >= cutoff - timedelta(hours=1)
             or not 7 <= now.astimezone(ET).hour < 20):
         return False
-    if (now < _utc(prior["market_as_of"]) + MARKET_MAX_AGE
-            or now < _utc(prior.get("scheduled_for") or prior.get("target") or target.isoformat())):
-        return False
     terminal_or_pending = {"sent", "reserved", "awaiting", "needs_review"}
     delivery = editorial_receipts.get(key, {})
     if delivery.get("status") in terminal_or_pending:
         return False
-    if delivery.get("retry_at") and now < _utc(delivery["retry_at"]):
+    try:
+        if (now < _utc(prior["market_as_of"]) + MARKET_MAX_AGE
+                or now < _utc(prior.get("scheduled_for") or prior.get("target") or target.isoformat())):
+            return False
+        if delivery.get("retry_at") and now < _utc(delivery["retry_at"]):
+            return False
+    except (ValueError, TypeError, OverflowError) as exc:
+        print(f"::warning::Market refresh skipped for {kind}: invalid timestamp ({type(exc).__name__})")
         return False
     content = prior.get("content_key")
     return not content or not any(r.get("content_key") == content and r.get("status") in terminal_or_pending
