@@ -184,6 +184,11 @@ jobs:
           CONDITIONAL_DIGESTS_ONLY: 'false'
         run: python -m pytest -q
 
+      - name: Record native delivery receipt baseline
+        id: native_baseline
+        if: steps.test_gate.outcome == 'success' && steps.rollout.outcome == 'success' && github.ref == 'refs/heads/main'
+        run: python -m tools.native_delivery_summary baseline "$RUNNER_TEMP/native-delivery-baseline.json"
+
       - name: Collect every active match and queue fresh match facts
         id: match_collect
         if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_run' || inputs.production_tick == true) && steps.test_gate.outcome == 'success' && steps.rollout.outcome == 'success' && vars.VERIFICATION_RECOVERY_COMPLETE == 'true' && github.ref == 'refs/heads/main' }}
@@ -432,3 +437,7 @@ jobs:
       - name: Check X delivery result
         if: always() && steps.run.outcome == 'success'
         run: python tools/check_posting_result.py
+
+      - name: Summarize native X delivery receipts
+        if: always() && steps.native_baseline.outcome == 'success'
+        run: python -m tools.native_delivery_summary summarize "$RUNNER_TEMP/native-delivery-baseline.json"

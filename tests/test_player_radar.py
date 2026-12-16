@@ -57,3 +57,43 @@ def test_radar_spacing_and_receipt_prevent_duplicate_editions(tmp_path):
     assert due(state, now + timedelta(minutes=15)) == []
     assert recent_players(state, date(2026, 12, 1)) == {14, 16}
     assert recent_players(state, date(2026, 12, 7)) == set()
+
+
+def test_radar_media_uses_current_team_not_player_photo():
+    from src.rendering.radar import current_club_media
+
+    class Snapshot:
+        def team_code(self, player):
+            return 2
+        def photo_code(self, player):
+            raise AssertionError("Player-code portraits cannot establish current club")
+
+    calls = []
+    kit, crest = object(), object()
+    def image_loader(session, url):
+        calls.append(url)
+        return kit
+    def crest_loader(session, code, kind, cache):
+        calls.append((code, kind))
+        return crest
+
+    assert current_club_media(None, Snapshot(), {"element_type": 4, "code": 123},
+                              image_loader, crest_loader) == (kit, crest)
+    assert calls == ["https://fantasy.premierleague.com/dist/img/shirts/standard/shirt_2-220.png",
+                     (2, "crest")]
+    assert current_club_media(None, Snapshot(), {"element_type": 1},
+                              lambda _, url: calls.append(url), crest_loader) == (None, crest)
+    assert calls[-2].endswith("shirt_2_1-220.png")
+
+
+def test_radar_media_without_official_crest_fails_closed():
+    import pytest
+    from src.rendering.radar import current_club_media
+
+    class Snapshot:
+        def team_code(self, player):
+            return 2
+
+    with pytest.raises(RuntimeError, match="official current club crest"):
+        current_club_media(None, Snapshot(), {"element_type": 4},
+                           lambda *_: None, lambda *_: None)

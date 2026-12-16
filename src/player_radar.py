@@ -29,7 +29,7 @@ def generate(raw, gameweek, directory, *, exclude=()):
     from vortex.autonomous_schedule import Slot
     from vortex.fpl import FplSnapshot
     from vortex.radar_comparison import METRICS, build_radar
-    from vortex.radar_render import render_radar
+    from src.rendering.radar import render_radar
 
     now = datetime.now(timezone.utc)
     fetched = datetime.fromisoformat(raw["fetched_at"])
@@ -94,6 +94,7 @@ def generate(raw, gameweek, directory, *, exclude=()):
     (directory / "source.json").write_text(json.dumps({
         "source_revision": SOURCE_REV, "gameweek": gameweek, "settled_gameweeks": rounds,
         "player_ids": ids, "fetched_at": fetched.isoformat(), "generated_at": checked.isoformat(),
+        "media_policy": "official_current_club_kit_or_crest",
         "mode": "draft_only", "x_posts": 0, "telegram_posts": 0,
     }, indent=2) + "\n", encoding="utf-8")
     print(report.caption)
