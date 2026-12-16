@@ -315,12 +315,16 @@ async def run():
     from src.press_editorial_state import load as load_press
     now=clock();plans=make_plans(boot,fixtures,state,legacy,now,press_fetch=load_press)
     checkpoint(state)
+    print("Native digest check:", json.dumps({"enabled": enabled, "eligible_plans": sorted(plans),
+        "transfer_candidates": len(state.get("_transfer_memory", {}).get("queue", {})),
+        "outside_window": not window(clock())}))
     if not enabled:return
     for kind in ("press","transfer","price"):
         plan=plans.get(kind)
         if plan and guard(clock(),state,plan):
             await publish(BufferX(os.getenv("BUFFER_X_API_KEY")),state,kind,plan)
             return
+    print("No currently eligible native digest; no X submission")
 
 
 if __name__=="__main__":
