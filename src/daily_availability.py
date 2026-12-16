@@ -11,7 +11,7 @@ from src import official_news, live_match_feed
 import hashlib
 from src.account_safety import hold
 from src.availability_receipts import published_updates
-from src.buffer_x import BufferX, BufferRejected, BufferDeferred, BufferError, receipt
+from src.buffer_x import CHANNEL, BufferX, BufferRejected, BufferDeferred, BufferError, receipt
 from src.routine_policy import ET, account_receipts, cap_reached, read_ledger, stamp, window
 
 LEDGER="data/daily_availability_receipts.json"
@@ -38,11 +38,11 @@ def fresh_rows(state,now):
 
 
 def due(now,state):
-    return window(now) and minute(now)>=DUE and state.get(day(now),{}).get("status")!="sent" and bool(fresh_rows(state,now))
+    return window(now) and minute(now)>=DUE and state.get(day(now),{}).get("status") not in {"sent","needs_review"} and bool(fresh_rows(state,now))
 
 
 def reserve_slot(now,state):
-    return window(now) and minute(now)>=RESERVE_FROM and state.get(day(now),{}).get("status")!="sent" and bool(fresh_rows(state,now))
+    return window(now) and minute(now)>=RESERVE_FROM and state.get(day(now),{}).get("status") not in {"sent","needs_review"} and bool(fresh_rows(state,now))
 
 
 def checkpoint(state):
@@ -105,6 +105,15 @@ async def reconcile(client,state,key,save=checkpoint,result=None):
     if not row.get("buffer_id"):
         raise BufferError("Availability reservation has no confirmed Buffer ID; reconcile manually")
     result=result if result is not None else await client.fetch(row["buffer_id"])
+    # An explicit rejection of this exact post is terminal, not pending.
+    # Keep the original receipt and do not blindly replay the failed content.
+    if (result.get("id") == row["buffer_id"] and result.get("channelId") == CHANNEL
+            and result.get("channelService") == "twitter" and result.get("status") == "error"):
+        row["status"] = "needs_review"
+        save(state)
+        raise BufferError("Buffer reported availability rejection; inspect before retry")
+    if result.get("id") != row["buffer_id"]:
+        raise BufferError("Buffer returned no matching availability post")
     link=receipt(result)
     if link is None:
         print("Availability receipt pending; no new submission")
@@ -129,7 +138,7 @@ async def publish(client,state,save=checkpoint,check=guard,now_fn=clock,renderer
     if not rows:
         return False
     key=day(now)
-    if state.get(key,{}).get("status")=="sent":
+    if state.get(key,{}).get("status") in {"sent","needs_review"}:
         return False
     if renderer is None:
         from src.rendering.daily_availability import render

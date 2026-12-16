@@ -13,7 +13,7 @@ import tempfile
 from statistics import median
 from PIL import Image, ImageDraw, ImageFont
 from src import live_match_feed as feed
-from src.buffer_x import BufferX, BufferError, BufferRejected, BufferDeferred, receipt
+from src.buffer_x import CHANNEL, BufferX, BufferError, BufferRejected, BufferDeferred, receipt
 from src.routine_policy import ET,stamp,window,account_receipts,cap_reached,read_ledger,LEDGERS
 
 LEDGER="data/live_match_receipts.json"
@@ -557,6 +557,17 @@ async def finish(client,state,batch,save,result=None):
     if not row.get("buffer_id"):
         raise BufferError("Ambiguous live-match reservation: reconcile before resending")
     result=result if result is not None else await client.fetch(row["buffer_id"])
+    # An explicit rejection of this exact post is terminal, not pending.
+    # Keep the original receipt and do not blindly replay the failed content.
+    if (result.get("id") == row["buffer_id"] and result.get("channelId") == CHANNEL
+            and result.get("channelService") == "twitter" and result.get("status") == "error"):
+        row["status"] = "needs_review"
+        for k in row["items"]:
+            state[k]["status"] = "needs_review"
+        save(state)
+        raise BufferError("Buffer reported live match rejection; inspect before retry")
+    if result.get("id") != row["buffer_id"]:
+        raise BufferError("Buffer returned no matching live match post")
     link=receipt(result)
     if not link:
         print("Live match receipt pending; no duplicate submission.")

@@ -72,3 +72,34 @@ def test_shared_reservation_and_receipt_ledger(monkeypatch,tmp_path):
     Path(d.LEDGER).write_text(json.dumps(s))
     assert not p.availability_hold(NOW)
     assert NOW in p.account_receipts()[1]
+
+
+
+def test_terminal_availability_receipt_releases_hold_without_replay(tmp_path, monkeypatch):
+    import json
+    import pytest
+    from src.buffer_x import BufferError
+    from src.routine_policy import account_receipts
+    monkeypatch.chdir(tmp_path)
+    Path("data").mkdir()
+    state = {}
+    d.observe(boot(), [], state, {}, NOW)
+    key = d.day(NOW)
+    state[key] = {"status": "awaiting", "buffer_id": "buffer"}
+    def save(s):
+        Path(d.LEDGER).write_text(json.dumps(s))
+    save(state)
+    assert account_receipts()[0]
+    result = {"id": "buffer", "channelId": CHANNEL, "channelService": "twitter", "status": "error"}
+    for invalid in ({**result, "id": "wrong"}, {**result, "channelId": "wrong"}):
+        with pytest.raises(BufferError):
+            asyncio.run(d.reconcile(None, state, key, save, invalid))
+        assert state[key]["status"] == "awaiting"
+        assert account_receipts()[0]
+    with pytest.raises(BufferError, match="availability rejection"):
+        asyncio.run(d.reconcile(None, state, key, save, result))
+    assert state[key]["status"] == "needs_review"
+    assert not account_receipts()[0]
+    assert not d.due(NOW, state)
+    assert not d.reserve_slot(NOW, state)
+    assert not asyncio.run(d.publish(Mock(), state, save, lambda *_: True, lambda: NOW))

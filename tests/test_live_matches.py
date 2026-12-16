@@ -247,3 +247,36 @@ def test_united_two_live_batches_reserve_final_and_capture_later_goals(tmp_path)
     for k in third:state[k]["status"]="delivered"
     assert m.fixture_post_count(state,group)==3
     assert m.pick_batch(state,t)[0] and state[m.pick_batch(state,t)[0][0]]["kind"]=="summary"
+
+
+
+def test_terminal_match_receipt_releases_hold_without_replaying_items(tmp_path, monkeypatch):
+    from src.buffer_x import BufferError
+    monkeypatch.chdir(tmp_path)
+    Path("data").mkdir()
+    state = {}
+    m.observe(BOOT, [match()], {}, state, NOW)
+    keys = list(items(state, "event"))
+    for k in keys:
+        state[k]["status"] = "inflight"
+    batch = "_batch:" + m.digest(keys)
+    state[batch] = {"kind": "receipt", "status": "awaiting", "buffer_id": "buffer", "items": keys}
+    def save(s):
+        Path(m.LEDGER).write_text(json.dumps(s))
+    save(state)
+    assert p.account_receipts()[0]
+    result = {"id": "buffer", "channelId": CHANNEL, "channelService": "twitter", "status": "error"}
+    for invalid in ({**result, "id": "wrong"}, {**result, "channelId": "wrong"}):
+        with pytest.raises(BufferError):
+            asyncio.run(m.finish(None, state, batch, save, invalid))
+        assert state[batch]["status"] == "awaiting"
+        assert p.account_receipts()[0]
+    with pytest.raises(BufferError, match="live match rejection"):
+        asyncio.run(m.finish(None, state, batch, save, result))
+    assert state[batch]["status"] == "needs_review"
+    assert all(state[k]["status"] == "needs_review" for k in keys)
+    assert not p.account_receipts()[0]
+    assert not m.pick(state, NOW)
+    m.observe(BOOT, [match(goals=2)], {}, state, NOW+timedelta(minutes=1))
+    assert set(m.pick(state, NOW+timedelta(minutes=1))).isdisjoint(keys)
+    assert m.pick(state, NOW+timedelta(minutes=1))
