@@ -18,7 +18,7 @@ from src.central_scheduler import ET, check_state, new_state, observe, plan
 from src.constants import POSTED_FILE
 from src.draft_release import DAILY_LIMIT, MIN_GAP, PRESS_OFFSETS, content_family, fingerprint, reserve
 from src.fpl_feed import fetch_analysis_snapshot, finalized_gameweek, update_match_history, MATCH_HISTORY_PATH
-from src.market_odds import _utc
+from src.market_odds import MARKET_MAX_AGE, MARKET_REPORT_KINDS, _utc
 from tools.press_early_preview import select_event, plan as press_plan, write_draft
 
 STATE_PATH=Path("data/draft_schedule_state.json")
@@ -77,13 +77,17 @@ def execute(jobs,state,root,handler,*,clock=now_utc,preview=False):
     release_receipts = list(state["done"].values())
     for job in jobs:
         kind=job["kind"]
+        refresh = not preview and job.get("market_refresh") is True
+        previous_draft = state["done"].get(job["key"]) or state.get("pending", {}).get(job["key"], {})
         if kind in {"projected_pre", "players"} and not preview:
             press_key = job["key"].rsplit(":", 1)[0] + ":press"
             anchor = state["done"].get(press_key, {}).get("verified_press_report_at")
             if anchor:
                 target_time = _utc(anchor) + timedelta(minutes=PRESS_OFFSETS[kind])
                 job = {**job, "target": target_time.isoformat(), "verified_press_report_at": anchor}
-            elif state.get("pending", {}).get(job["key"], {}).get("last_error") == "awaiting_verified_press_report":
+                if refresh and clock() < target_time:
+                    continue
+            elif state.get("pending", {}).get(job["key"], {}).get("last_error") == "awaiting_verified_press_report" and not refresh:
                 continue
         deadline = _utc(job["cutoff"]) if job["cutoff"] else None
         if not preview and deadline is not None and clock() >= deadline:
@@ -119,15 +123,31 @@ def execute(jobs,state,root,handler,*,clock=now_utc,preview=False):
                 continue
             receipt["generated_at"] = checked.isoformat()
             if receipt["status"] == "generated":
+                if kind in MARKET_REPORT_KINDS and outcome and outcome.get("market_as_of"):
+                    source_at = _utc(outcome["market_as_of"])
+                    if not timedelta(0) <= checked - source_at < MARKET_MAX_AGE:
+                        raise ValueError("Market source expired during draft generation")
+                    receipt["market_as_of"] = source_at.isoformat()
+                if refresh and not receipt.get("market_as_of"):
+                    raise ValueError("Refreshed market report has no verified source timestamp")
                 if kind == "press" and not preview and outcome and outcome.get("press_report_verified"):
                     anchor = checked.isoformat()
                     job = {**job, "target": anchor, "verified_press_report_at": anchor}
                 facts = outcome.get("facts", receipt["hashes"]) if outcome is not None else receipt["hashes"]
                 content_key = fingerprint(family, job["gameweek"], facts)
                 receipt["content_key"] = content_key
-                receipt.update(reserve(job, release_receipts, checked, content_key))
+                if refresh and previous_draft.get("release_status") == "reserved":
+                    # Retain the original reservation; refreshing data is not a new slot.
+                    receipt.update(release_status="reserved", scheduled_for=previous_draft["scheduled_for"])
+                else:
+                    receipt.update(reserve(job, release_receipts, checked, content_key))
+                if refresh:
+                    receipt["market_refreshed_at"] = checked.isoformat()
                 if kind == "press" and receipt["release_status"] == "reserved":
                     receipt["verified_press_report_at"] = job["verified_press_report_at"]
+                if refresh and previous_draft in release_receipts:
+                    # The replacement occupies the original slot exactly once.
+                    release_receipts.remove(previous_draft)
                 release_receipts.append(receipt)
             if kind == "radar" and outcome is not None:
                 receipt["player_ids"] = outcome["player_ids"]
@@ -139,7 +159,7 @@ def execute(jobs,state,root,handler,*,clock=now_utc,preview=False):
                     state["official_price"] = outcome["observation"]
                 if receipt.get("release_status") == "awaiting_verified_press_report":
                     state.setdefault("pending", {})[job["key"]] = {
-                        **job, "last_error": "awaiting_verified_press_report",
+                        **job, **receipt, "last_error": "awaiting_verified_press_report",
                     }
                 else:
                     state["done"][job["key"]]=receipt
@@ -148,7 +168,13 @@ def execute(jobs,state,root,handler,*,clock=now_utc,preview=False):
             # Do not expose API keys or private request URLs in logs.
             error_type = type(exc).__name__
             if not preview:
-                state.setdefault("pending", {})[job["key"]] = {**job, "last_error": error_type}
+                pending = {**job, "last_error": error_type}
+                if refresh and previous_draft.get("release_status") == "awaiting_verified_press_report":
+                    # Retain the old source time and pending press state if a
+                    # recovery fetch fails; do not restart the refresh budget.
+                    pending = {**previous_draft, **job, "last_error": "awaiting_verified_press_report",
+                               "refresh_error": error_type}
+                state.setdefault("pending", {})[job["key"]] = pending
             results.append({**job,"status":"retry_required","error_type":error_type})
     return results
 
@@ -196,7 +222,7 @@ def handlers(snapshot, *, preview=False, state=None):
                             clean_sheet_cell(row["cs"])[0] if row["opponent"] is not None else "",
                             goals_cell(row["goals"])[0] if row["opponent"] is not None else "")
                            for row in rows)
-            return {"facts": facts}
+            return {"facts": facts, "market_as_of": stamp.isoformat()}
         elif kind=="players":
             from src.players_to_consider import fetch_history,build_forecasts,select,caption
             from src.rendering.players_to_consider import render,player_asset
@@ -221,6 +247,7 @@ def handlers(snapshot, *, preview=False, state=None):
                 raise ValueError("Player gameweek mismatch")
             render(picks,gw,directory/"players.png",portrait_loader=lambda code:player_asset(code,official=True))
             (directory/"caption.txt").write_text(caption(gw,picks),encoding="utf-8")
+            return {"market_as_of": stamp.isoformat()}
         elif kind.startswith("availability_"):
             from src.availability_roundup import build_roundup,caption,audit_text
             from src.rendering.availability_roundup import render
@@ -321,7 +348,30 @@ def main():
         update_match_history(snapshot["bootstrap"],snapshot["fixtures"])
         observe(snapshot,state,now)
         expire_pending(state, now)
-    jobs = integrated_preview_jobs(snapshot, now) if args.preview_all else plan(snapshot, state, now, preview=preview)
+    editorial_receipts = None
+    # This is recovery generation only: read existing receipts, never contact X.
+    # Only scheduled runs may refresh; previews/push diagnostics remain unchanged.
+    if not preview and os.getenv("GITHUB_EVENT_NAME") == "schedule" and not (args.price_only or args.radar_only):
+        from src.routine_policy import read_ledger
+        try:
+            editorial_receipts = read_ledger("data/editorial_x_receipts.json")
+        except (ValueError, OSError, TypeError) as exc:
+            print(f"::warning::Market refresh unavailable: unreadable delivery ledger ({type(exc).__name__})")
+    jobs = integrated_preview_jobs(snapshot, now) if args.preview_all else plan(
+        snapshot, state, now, preview=preview, editorial_receipts=editorial_receipts)
+    if any(job.get("market_refresh") for job in jobs):
+        from src.routine_policy import account_receipts, cap_reached, matchday
+        from src.account_safety import hold
+        try:
+            pending, times = account_receipts()
+            allowed = not (pending or cap_reached(now, times) or hold(now, times)
+                           or matchday(snapshot["fixtures"], now))
+        except (ValueError, OSError, TypeError, KeyError, AttributeError) as exc:
+            print(f"::warning::Market refresh unavailable: account/fixture state ({type(exc).__name__})")
+            allowed = False
+        if not allowed:
+            print("Market refresh deferred by existing account or matchday policy")
+            jobs = [job for job in jobs if not job.get("market_refresh")]
     if args.price_only or args.radar_only:
         kind = "price" if args.price_only else "radar"
         jobs = [job for job in jobs if job["kind"] == kind]

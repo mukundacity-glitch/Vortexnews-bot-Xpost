@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone, time
 from zoneinfo import ZoneInfo
 
 from src.fpl_feed import finalized_gameweek
-from src.market_odds import _utc
+from src.market_odds import MARKET_MAX_AGE, MARKET_REPORT_KINDS, _utc
 from tools.press_early_preview import select_event, release_target
 
 ET = ZoneInfo("America/New_York")
@@ -87,7 +87,33 @@ def pre_kickoff_availability_target(fixtures, gameweek):
         return None
 
 
-def plan(snapshot, state, now, *, preview=False):
+def market_refresh_due(kind, key, prior, target, cutoff, now, editorial_receipts):
+    """Recover one expired native market draft, not a historical or sent edition."""
+    if (editorial_receipts is None or kind not in MARKET_REPORT_KINDS
+            or prior.get("status") != "generated" or not prior.get("market_as_of")
+            or prior.get("market_refreshed_at") or cutoff is None
+            or now >= cutoff - timedelta(hours=1)
+            or not 7 <= now.astimezone(ET).hour < 20):
+        return False
+    terminal_or_pending = {"sent", "reserved", "awaiting", "needs_review"}
+    delivery = editorial_receipts.get(key, {})
+    if delivery.get("status") in terminal_or_pending:
+        return False
+    try:
+        if (now < _utc(prior["market_as_of"]) + MARKET_MAX_AGE
+                or now < _utc(prior.get("scheduled_for") or prior.get("target") or target.isoformat())):
+            return False
+        if delivery.get("retry_at") and now < _utc(delivery["retry_at"]):
+            return False
+    except (ValueError, TypeError, OverflowError) as exc:
+        print(f"::warning::Market refresh skipped for {kind}: invalid timestamp ({type(exc).__name__})")
+        return False
+    content = prior.get("content_key")
+    return not content or not any(r.get("content_key") == content and r.get("status") in terminal_or_pending
+                                  for r in editorial_receipts.values())
+
+
+def plan(snapshot, state, now, *, preview=False, editorial_receipts=None):
     check_state(state)
     event = select_event(snapshot["bootstrap"], now)
     season = _season(snapshot)
@@ -95,10 +121,15 @@ def plan(snapshot, state, now, *, preview=False):
     def add(kind, key, target, cutoff, gw):
         prior_receipt = state["done"].get(key, {})
         waiting_for_press = kind in PREDEADLINE and prior_receipt.get("release_status") == "awaiting_verified_press_report"
+        previous_draft = prior_receipt or state.get("pending", {}).get(key, {})
+        refresh = not preview and market_refresh_due(kind, key, previous_draft, target, cutoff, now, editorial_receipts)
         if preview or (target <= now and (cutoff is None or now < cutoff)
-                       and (key not in state["done"] or waiting_for_press)):
-            jobs.append({"kind": kind, "key": key, "gameweek": gw,
-                         "target": target.isoformat(), "cutoff": cutoff.isoformat() if cutoff else None})
+                       and (key not in state["done"] or waiting_for_press or refresh)):
+            job = {"kind": kind, "key": key, "gameweek": gw,
+                   "target": target.isoformat(), "cutoff": cutoff.isoformat() if cutoff else None}
+            if refresh:
+                job["market_refresh"] = True
+            jobs.append(job)
     if event:
         gw = int(event["event_id"])
         cutoff = event["deadline"]

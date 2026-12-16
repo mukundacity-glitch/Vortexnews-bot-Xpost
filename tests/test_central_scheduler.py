@@ -138,3 +138,114 @@ def test_unchanged_price_observation_records_a_baseline_without_a_post(tmp_path)
     assert state["official_price"] == observation
     assert not list(tmp_path.rglob("*.png"))
     assert not list(tmp_path.rglob("*.txt"))
+
+
+def test_expired_market_draft_refresh_preserves_original_slot(tmp_path):
+    state = new_state()
+    jobs = plan(fixture(), state, NOW)
+    press = next(j for j in jobs if j["kind"] == "press")
+    players = next(j for j in jobs if j["kind"] == "players")
+    state["done"][press["key"]] = {"verified_press_report_at": NOW.isoformat()}
+    def handler(job, directory, at=NOW):
+        Image.new("RGB", (400,400), "white").save(directory/"graphic.png")
+        (directory/"caption.txt").write_text("Fresh official model draft")
+        return {"market_as_of": at.isoformat()}
+    original, = execute([players], state, tmp_path/"early", handler, clock=lambda:NOW)
+    slot = NOW+timedelta(minutes=40)
+    assert original["scheduled_for"] == slot.isoformat()
+    assert original["market_as_of"] == NOW.isoformat()
+    def recovery(at, receipts):
+        return [j for j in plan(fixture(), state, at, editorial_receipts=receipts)
+                if j["kind"] == "players" and j.get("market_refresh")]
+    assert not recovery(slot-timedelta(seconds=1), {})
+    assert not recovery(slot, None)
+    for status in ("sent","awaiting","reserved","needs_review"):
+        assert not recovery(slot, {players["key"]: {"status":status}})
+    assert not recovery(slot, {"other":{"status":"sent","content_key":original["content_key"]}})
+    assert not recovery(DEADLINE-timedelta(hours=1), {})
+    refreshed, = execute(recovery(slot, {}), state, tmp_path/"fresh",
+                         lambda j,d:handler(j,d,slot), clock=lambda:slot)
+    assert refreshed["key"] == original["key"]
+    assert refreshed["scheduled_for"] == original["scheduled_for"]
+    assert refreshed["release_status"] == "reserved"
+    assert refreshed["market_as_of"] == refreshed["market_refreshed_at"] == slot.isoformat()
+    assert not recovery(slot+timedelta(minutes=31), {})
+
+
+def test_market_refresh_without_press_anchor_is_bounded(tmp_path):
+    state = new_state()
+    players = next(j for j in plan(fixture(), state, NOW) if j["kind"]=="players")
+    def handler(job, directory, at):
+        Image.new("RGB",(400,400),"white").save(directory/"graphic.png")
+        (directory/"caption.txt").write_text("Verified report")
+        return {"market_as_of":at.isoformat()}
+    first, = execute([players],state,tmp_path/"first",lambda j,d:handler(j,d,NOW),clock=lambda:NOW)
+    assert first["release_status"]=="awaiting_verified_press_report"
+    assert state["pending"][players["key"]]["market_as_of"]==NOW.isoformat()
+    later=NOW+timedelta(minutes=31)
+    jobs=[j for j in plan(fixture(),state,later,editorial_receipts={}) if j["kind"]=="players"]
+    assert jobs[0]["market_refresh"]
+    second,=execute(jobs,state,tmp_path/"refresh",lambda j,d:handler(j,d,later),clock=lambda:later)
+    assert second["market_refreshed_at"]==later.isoformat()
+    jobs=[j for j in plan(fixture(),state,later+timedelta(minutes=31),editorial_receipts={}) if j["kind"]=="players"]
+    assert jobs and not jobs[0].get("market_refresh")
+    assert not execute(jobs,state,tmp_path/"skip",lambda *_:None,clock=lambda:later+timedelta(minutes=31))
+
+
+def test_market_refresh_does_not_double_count_draft_slot(tmp_path):
+    state = new_state()
+    players = next(j for j in plan(fixture(), state, NOW) if j["kind"]=="players")
+    press_key = players["key"].rsplit(":",1)[0]+":press"
+    state["done"][press_key] = {"verified_press_report_at":NOW.isoformat()}
+    for i in range(5):
+        state["done"][f"existing:{i}"] = {"release_status":"reserved",
+            "scheduled_for":(NOW-timedelta(hours=i+1)).isoformat(),"content_key":f"other:{i}"}
+    def render(job,directory,at):
+        Image.new("RGB",(400,400),"white").save(directory/"graphic.png")
+        (directory/"caption.txt").write_text(job["kind"])
+        return {"market_as_of":at.isoformat(),"facts":[job["kind"]]}
+    first,=execute([players],state,tmp_path/"first",lambda j,d:render(j,d,NOW),clock=lambda:NOW)
+    assert first["release_status"]=="reserved"
+    slot=NOW+timedelta(minutes=40)
+    refresh=next(j for j in plan(fixture(),state,slot,editorial_receipts={}) if j["kind"]=="players")
+    assert refresh["market_refresh"]
+    unrelated={"kind":"radar","key":"independent-radar","gameweek":14,
+               "target":(slot+timedelta(minutes=20)).isoformat(),"cutoff":None}
+    def handler(j,d):
+        r=render(j,d,slot)
+        if j["kind"]=="radar":
+            r["player_ids"]=[1]
+        return r
+    results=execute([refresh,unrelated],state,tmp_path/"refresh",handler,clock=lambda:slot)
+    assert [r["release_status"] for r in results]==["reserved","reserved"]
+    assert results[0]["scheduled_for"]==first["scheduled_for"]
+
+
+def test_bad_market_refresh_timestamp_does_not_block_unrelated_drafts():
+    state=new_state()
+    players=next(j for j in plan(fixture(),state,NOW) if j["kind"]=="players")
+    state["done"][players["key"]]={"status":"generated","market_as_of":"invalid"}
+    jobs=plan(fixture(),state,NOW,editorial_receipts={})
+    assert "press" in {j["kind"] for j in jobs}
+    assert not any(j.get("market_refresh") for j in jobs)
+
+
+def test_failed_market_refresh_preserves_original_pending_source(tmp_path):
+    state=new_state()
+    players=next(j for j in plan(fixture(),state,NOW) if j["kind"]=="players")
+    def good(job,directory):
+        Image.new("RGB",(400,400),"white").save(directory/"graphic.png")
+        (directory/"caption.txt").write_text("Verified market")
+        return {"market_as_of":NOW.isoformat()}
+    execute([players],state,tmp_path/"first",good,clock=lambda:NOW)
+    later=NOW+timedelta(minutes=31)
+    refresh=next(j for j in plan(fixture(),state,later,editorial_receipts={}) if j["kind"]=="players")
+    assert refresh["market_refresh"]
+    def fail(*args):
+        raise ValueError("temporarily unavailable")
+    result,=execute([refresh],state,tmp_path/"failed",fail,clock=lambda:later)
+    assert result["status"]=="retry_required"
+    pending=state["pending"][players["key"]]
+    assert pending["market_as_of"]==NOW.isoformat()
+    assert pending["last_error"]=="awaiting_verified_press_report"
+    assert pending["refresh_error"]=="ValueError"
