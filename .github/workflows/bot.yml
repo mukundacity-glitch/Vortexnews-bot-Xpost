@@ -14,6 +14,10 @@ on:
         default: false
   pull_request:
     paths:
+      - "src/editorial_x.py"
+      - "src/routine_policy.py"
+      - "src/publishing_schedule.py"
+      - "tests/test_editorial_x.py"
       - "src/players_to_consider.py"
       - "src/rendering/players_to_consider.py"
       - "tests/test_players_to_consider.py"
@@ -26,6 +30,19 @@ concurrency:
   group: ${{ github.event_name == 'pull_request' && format('bot-pr-{0}', github.run_id) || 'fpl-vortex-bot' }}
   cancel-in-progress: false
 jobs:
+  verify-native-publishing:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -r requirements.txt
+      - run: python -m pytest -q
+
   verify-five-picks-odds:
     if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'feature/five-fpl-picks-69' || github.head_ref == 'fix/exactly-five-fpl-picks')
     runs-on: ubuntu-latest
