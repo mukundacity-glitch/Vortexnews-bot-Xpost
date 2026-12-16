@@ -31,7 +31,9 @@ def test_radar_at_1130_eastern_with_friday_excluded():
     summer = datetime(2026, 9, 3, 15, 30, tzinfo=timezone.utc)
     assert len(due(state, monday)) == len(due(state, summer)) == 1
     assert due(state, monday - timedelta(minutes=1)) == []
-    assert due(state, monday + timedelta(minutes=20)) == []
+    assert len(due(state, monday + timedelta(minutes=20))) == 1
+    assert len(due(state, monday + timedelta(minutes=89))) == 1
+    assert due(state, monday + timedelta(minutes=90)) == []
     assert due(state, friday) == []
     for offset in range(7):
         assert len(due(state, monday + timedelta(days=offset))) == (0 if offset == 4 else 1)

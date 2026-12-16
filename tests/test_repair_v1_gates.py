@@ -137,7 +137,7 @@ def test_publication_window_matches_the_stated_72_hour_policy():
 def test_workflow_schedule_and_switches():
     wf = Path(".github/workflows/bot.yml").read_text()
     # Live fixture polling is now intentionally every ten minutes.
-    assert 'cron: "*/10 * * * *"' in wf
+    assert 'cron: "3,13,23,33,43,53 * * * *"' in wf
     assert "python -u -m src.live_matches collect" in wf
     assert "python -u -m src.live_matches priority" in wf
     assert "python -u -m src.live_matches publish" in wf

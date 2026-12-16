@@ -51,7 +51,8 @@ def main():
     mode = effective_buffer_mode(os.getenv("CONFIGURED_BUFFER_MODE", ""), state)
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
         out.write(f"mode={mode}\n")
-        required = legacy_recovery_required(state, event=os.getenv("GITHUB_EVENT_NAME", ""),
+        event = "schedule" if os.getenv("PRODUCTION_TICK") == "true" else os.getenv("GITHUB_EVENT_NAME", "")
+        required = legacy_recovery_required(state, event=event,
                                             recovery_complete=os.getenv("VERIFICATION_RECOVERY_COMPLETE") == "true")
         out.write(f"legacy_required={str(required).lower()}\n")
     print(f"Effective Buffer publishing mode: {mode}")

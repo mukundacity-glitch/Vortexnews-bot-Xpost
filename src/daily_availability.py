@@ -176,7 +176,11 @@ async def run():
     now=clock()
     observe(boot,fixtures,state,legacy,now)
     checkpoint(state)
-    if os.getenv("AVAILABILITY_PUBLISH")=="true" and due(clock(),state):
+    enabled = os.getenv("AVAILABILITY_PUBLISH") == "true"
+    ready = due(clock(), state)
+    print("Daily availability:", json.dumps({"enabled": enabled, "due": ready,
+        "fresh_candidates": len(fresh_rows(state, clock())), "target_et": "19:30"}))
+    if enabled and ready:
         await publish(BufferX(os.getenv("BUFFER_X_API_KEY")),state)
 
 

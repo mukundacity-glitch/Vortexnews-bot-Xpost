@@ -5,10 +5,19 @@ name: 01 - Official FPL Availability Bot
 # posting limits. Official FPL/FotMob confirmed news, live match lane and routine reports.
 on:
   schedule:
-    - cron: "*/10 * * * *"
-  workflow_dispatch: {}
+    - cron: "3,13,23,33,43,53 * * * *"
+  workflow_dispatch:
+    inputs:
+      production_tick:
+        description: "Run the normal production schedule now (no forced or stale posts)"
+        type: boolean
+        default: false
   pull_request:
     paths:
+      - "src/editorial_x.py"
+      - "src/routine_policy.py"
+      - "src/publishing_schedule.py"
+      - "tests/test_editorial_x.py"
       - "src/players_to_consider.py"
       - "src/rendering/players_to_consider.py"
       - "tests/test_players_to_consider.py"
@@ -21,6 +30,19 @@ concurrency:
   group: ${{ github.event_name == 'pull_request' && format('bot-pr-{0}', github.run_id) || 'fpl-vortex-bot' }}
   cancel-in-progress: false
 jobs:
+  verify-native-publishing:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -r requirements.txt
+      - run: python -m pytest -q
+
   verify-five-picks-odds:
     if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'feature/five-fpl-picks-69' || github.head_ref == 'fix/exactly-five-fpl-picks')
     runs-on: ubuntu-latest
@@ -85,6 +107,7 @@ jobs:
       - name: Resolve approved Buffer rollout
         id: rollout
         env:
+          PRODUCTION_TICK: ${{ inputs.production_tick && 'true' || 'false' }}
           CONFIGURED_BUFFER_MODE: ${{ vars.BUFFER_X_MODE }}
           VERIFICATION_RECOVERY_COMPLETE: ${{ vars.VERIFICATION_RECOVERY_COMPLETE }}
         run: python -m src.publishing_schedule
@@ -148,7 +171,7 @@ jobs:
 
       - name: Collect every active match and queue fresh match facts
         id: match_collect
-        if: ${{ !cancelled() && github.event_name == 'schedule' && steps.test_gate.outcome == 'success' && steps.rollout.outcome == 'success' && vars.VERIFICATION_RECOVERY_COMPLETE == 'true' && github.ref == 'refs/heads/main' }}
+        if: ${{ !cancelled() && (github.event_name == 'schedule' || inputs.production_tick == true) && steps.test_gate.outcome == 'success' && steps.rollout.outcome == 'success' && vars.VERIFICATION_RECOVERY_COMPLETE == 'true' && github.ref == 'refs/heads/main' }}
         env:
           PITCHAPI_API_KEY: ${{ secrets.PITCHAPI_API_KEY || secrets.PITCH_API_KEY || secrets.PITCHAPI_KEY }}
         timeout-minutes: 5
@@ -173,7 +196,7 @@ jobs:
         run: python -u -m src.daily_availability
 
       - name: Publish due FDR edition before new news, if eligible
-        if: ${{ !cancelled() && github.event_name == 'schedule' && steps.test_gate.outcome == 'success' && steps.rollout.outputs.mode == 'live' && vars.ENABLE_AUTOPOST != 'false' && vars.DRY_RUN != 'true' && vars.VERIFICATION_RECOVERY_COMPLETE == 'true' && github.ref == 'refs/heads/main' }}
+        if: ${{ !cancelled() && (github.event_name == 'schedule' || inputs.production_tick == true) && steps.test_gate.outcome == 'success' && steps.rollout.outputs.mode == 'live' && vars.ENABLE_AUTOPOST != 'false' && vars.DRY_RUN != 'true' && vars.VERIFICATION_RECOVERY_COMPLETE == 'true' && github.ref == 'refs/heads/main' }}
         env:
           GITHUB_TOKEN: ${{ github.token }}
           FDR_ARTIFACT_READER: ${{ secrets.FDR_ARTIFACT_READER }}
@@ -183,7 +206,7 @@ jobs:
         run: python -u -m src.fdr_x
 
       - name: Publish one ready weekly XG report
-        if: ${{ !cancelled() && github.event_name == 'schedule' && steps.test_gate.outcome == 'success' && steps.rollout.outputs.mode == 'live' && vars.ENABLE_AUTOPOST != 'false' && vars.DRY_RUN != 'true' && vars.VERIFICATION_RECOVERY_COMPLETE == 'true' && github.ref == 'refs/heads/main' }}
+        if: ${{ !cancelled() && (github.event_name == 'schedule' || inputs.production_tick == true) && steps.test_gate.outcome == 'success' && steps.rollout.outputs.mode == 'live' && vars.ENABLE_AUTOPOST != 'false' && vars.DRY_RUN != 'true' && vars.VERIFICATION_RECOVERY_COMPLETE == 'true' && github.ref == 'refs/heads/main' }}
         env:
           GITHUB_TOKEN: ${{ github.token }}
           BUFFER_X_API_KEY: ${{ secrets.BUFFER_X_API_KEY }}
@@ -192,7 +215,7 @@ jobs:
         run: python -u -m src.weekly_xg publish
 
       - name: Offer an overdue match batch a fair publishing turn
-        if: ${{ !cancelled() && github.event_name == 'schedule' && steps.test_gate.outcome == 'success' && steps.rollout.outcome == 'success' && steps.rollout.outputs.mode == 'live' && vars.ENABLE_AUTOPOST != 'false' && vars.DRY_RUN != 'true' && vars.VERIFICATION_RECOVERY_COMPLETE == 'true' && github.ref == 'refs/heads/main' }}
+        if: ${{ !cancelled() && (github.event_name == 'schedule' || inputs.production_tick == true) && steps.test_gate.outcome == 'success' && steps.rollout.outcome == 'success' && steps.rollout.outputs.mode == 'live' && vars.ENABLE_AUTOPOST != 'false' && vars.DRY_RUN != 'true' && vars.VERIFICATION_RECOVERY_COMPLETE == 'true' && github.ref == 'refs/heads/main' }}
         env:
           BUFFER_X_API_KEY: ${{ secrets.BUFFER_X_API_KEY }}
           X_ACCOUNT_POLICY_REQUIRED: 'true'
@@ -229,12 +252,21 @@ jobs:
         run: python -u main.py
 
       - name: Deliver one fresh match batch after immediate news
-        if: ${{ !cancelled() && github.event_name == 'schedule' && steps.test_gate.outcome == 'success' && steps.rollout.outputs.mode == 'live' && vars.ENABLE_AUTOPOST != 'false' && vars.DRY_RUN != 'true' && vars.VERIFICATION_RECOVERY_COMPLETE == 'true' && github.ref == 'refs/heads/main' }}
+        if: ${{ !cancelled() && (github.event_name == 'schedule' || inputs.production_tick == true) && steps.test_gate.outcome == 'success' && steps.rollout.outputs.mode == 'live' && vars.ENABLE_AUTOPOST != 'false' && vars.DRY_RUN != 'true' && vars.VERIFICATION_RECOVERY_COMPLETE == 'true' && github.ref == 'refs/heads/main' }}
         env:
           BUFFER_X_API_KEY: ${{ secrets.BUFFER_X_API_KEY }}
           X_ACCOUNT_POLICY_REQUIRED: 'true'
         timeout-minutes: 5
         run: python -u -m src.live_matches publish
+
+      - name: Publish one fresh native editorial draft when eligible
+        if: ${{ !cancelled() && (github.event_name == 'schedule' || inputs.production_tick == true) && steps.test_gate.outcome == 'success' && steps.rollout.outputs.mode == 'live' && vars.ENABLE_AUTOPOST != 'false' && vars.DRY_RUN != 'true' && vars.VERIFICATION_RECOVERY_COMPLETE == 'true' && github.ref == 'refs/heads/main' }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          BUFFER_X_API_KEY: ${{ secrets.BUFFER_X_API_KEY }}
+          X_ACCOUNT_POLICY_REQUIRED: 'true'
+        timeout-minutes: 8
+        run: python -u -m src.editorial_x
 
       - name: Save generated cards for inspection
         if: always() && steps.run.outcome != 'skipped' && steps.run.outcome != ''

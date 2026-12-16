@@ -74,7 +74,7 @@ jobs:
           weekday=$(TZ=America/New_York date +%u)
           wall=$(TZ=America/New_York date +%H%M)
           if { [ "$weekday" = 3 ] && [ "$wall" -ge 1445 ] && [ "$wall" -lt 1800 ]; } ||
-             { [ "$weekday" != 5 ] && [ "$wall" -ge 1130 ] && [ "$wall" -lt 1150 ]; }; then
+             { [ "$weekday" != 5 ] && [ "$wall" -ge 1130 ] && [ "$wall" -lt 1300 ]; }; then
             echo "due=true" >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/checkout@v4
