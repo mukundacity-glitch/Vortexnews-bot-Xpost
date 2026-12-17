@@ -65,13 +65,14 @@ def test_generator_completion_recovers_only_trusted_scheduled_main_ticks():
     admission = run_bot.split("    steps:", 1)[0]
     for condition in (
         "github.event.workflow_run.event == 'schedule'",
-        "github.event.workflow_run.conclusion == 'success'",
+        """contains(fromJSON('["success","failure"]'), github.event.workflow_run.conclusion)""",
         "github.event.workflow_run.head_branch == 'main'",
         "github.event.workflow_run.head_repository.full_name == github.repository",
         "vars.BOT_PAUSED != 'true'",
     ):
         assert condition in admission
     assert "group: fpl-vortex-bot" in admission
+    assert "github.event.workflow_run.conclusion == 'success'" not in admission
     assert "cancel-in-progress: false" in admission
     assert "(github.event_name == 'workflow_run' || inputs.production_tick)" in run_bot
     assert run_bot.count("(github.event_name == 'schedule' || github.event_name == 'workflow_run' || inputs.production_tick == true)") == 6

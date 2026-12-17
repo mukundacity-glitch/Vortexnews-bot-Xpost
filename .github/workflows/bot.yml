@@ -78,15 +78,16 @@ jobs:
           retention-days: 2
 
   run-bot:
-    # A workflow_run is privileged. Never admit a PR, preview, failed run or
-    # artifact from another repository to the production serialization group.
+    # A workflow_run is privileged. Admit only trusted main-branch schedule
+    # completions. A failed generator is a clock tick, not proof of an artifact;
+    # each publisher validates its own input independently.
     if: >-
       vars.BOT_PAUSED != 'true' &&
       (github.event_name == 'schedule' ||
        github.event_name == 'workflow_dispatch' ||
        (github.event_name == 'workflow_run' &&
         github.event.workflow_run.event == 'schedule' &&
-        github.event.workflow_run.conclusion == 'success' &&
+        contains(fromJSON('["success","failure"]'), github.event.workflow_run.conclusion) &&
         github.event.workflow_run.head_branch == 'main' &&
         github.event.workflow_run.head_repository.full_name == github.repository))
     concurrency:
