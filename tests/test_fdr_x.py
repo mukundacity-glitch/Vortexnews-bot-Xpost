@@ -64,7 +64,7 @@ def test_recovery_survives_missed_ticks_and_news_gap():
     assert f.recent_publication(now,{},news)
     assert not f.recent_publication(dt("2026-12-16T20:31:00+00:00"),{},news)
 
-def make_archive(path, *, stale=False, corrupt=False, covered=9):
+def make_archive(path, *, stale=False, corrupt=False, covered=9, status="generated"):
     now = "2026-12-15T12:00:00+00:00" if stale else "2026-12-16T06:00:00+00:00"
     im = BytesIO()
     Image.new("RGB", (2160, 3840)).save(im, format="PNG")
@@ -86,7 +86,7 @@ def make_archive(path, *, stale=False, corrupt=False, covered=9):
         for k,v in files.items():
             z.writestr(k,v)
         z.writestr("manifest.json", json.dumps(manifest))
-        z.writestr("run_summary.json", json.dumps({"status":"generated","season":"2026-27","feeds_stale":[],
+        z.writestr("run_summary.json", json.dumps({"status":status,"season":"2026-27","feeds_stale":[],
             "market_board_covered":covered,"market_board_scheduled":10}))
     return path
 
@@ -98,6 +98,17 @@ def test_verified_archive_and_reject_bad_sources(tmp_path):
     for kwargs in ({"stale":True}, {"corrupt":True}, {"covered":0}):
         with pytest.raises(ValueError):
             f.prepare(make_archive(path, **kwargs), "05", now)
+
+
+def test_fdr_accepts_delivered_artifact_but_never_incomplete_generation(tmp_path):
+    now = dt("2026-12-16T12:00:00+00:00")
+    path = tmp_path / "source.zip"
+    _, generated = f.prepare(make_archive(path), "05", now)
+    _, delivered = f.prepare(make_archive(path, status="delivered"), "05", now)
+    assert delivered == generated
+    with pytest.raises(ValueError, match="not a completed matching generation"):
+        f.prepare(make_archive(path, status="failed"), "05", now)
+
 
 def test_write_ahead_and_no_duplicate_submission():
     client = Mock()
