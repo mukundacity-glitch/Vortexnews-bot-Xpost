@@ -176,7 +176,8 @@ def prepare(archive, board, now):
         age = now - _time(manifest["as_of_utc"])
         if not timedelta(0) <= age <= timedelta(hours=18 if board == "05" else 24):
             raise ValueError("FDR source is stale or in the future; no publication")
-        if summary.get("status") != "generated" or summary.get("season") != manifest.get("season"):
+        # The source marks a completed generation as delivered after Drive export.
+        if summary.get("status") not in {"generated", "delivered"} or summary.get("season") != manifest.get("season"):
             raise ValueError("FDR source is not a completed matching generation")
         if set(summary.get("feeds_stale", [])) & {"bootstrap", "fixtures", "player_news"}:
             raise ValueError("Official FPL source is stale")
