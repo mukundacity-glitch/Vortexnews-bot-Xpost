@@ -7,7 +7,7 @@ import logging
 import os
 import tempfile
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time as local_time, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from urllib.error import URLError
@@ -43,7 +43,9 @@ def stamp(value: datetime) -> str:
 def read_config(root: Path = ROOT) -> dict:
     """Read the small scalar config; no third-party YAML dependency."""
     path = root / "config.yaml"
-    values = {"timezone": "America/New_York", "use_player_images": True}
+    values = {"timezone": "America/New_York", "use_player_images": True,
+              "approval_mode": True, "label_order": {"t48": 1, "t24": 2, "t3": 3, "t1": 4, "live": 5, "recap": 6},
+              "label_total": None}
     if not path.exists():
         return values
     seen = set()
@@ -57,12 +59,31 @@ def read_config(root: Path = ROOT) -> dict:
             raise CalendarError("config.yaml has an unknown, invalid or duplicate key")
         seen.add(key)
         value = v.strip().strip(chr(34) + chr(39))
-        if key == "use_player_images":
+        if key in ("use_player_images", "approval_mode"):
             if value.lower() not in ("true", "false"):
-                raise CalendarError("use_player_images must be true or false")
+                raise CalendarError(f"{key} must be true or false")
             values[key] = value.lower() == "true"
+        elif key == "label_total":
+            if value in ("", "null", "~"):
+                values[key] = None
+            elif value.isdigit() and int(value) > 0:
+                values[key] = int(value)
+            else:
+                raise CalendarError("label_total must be a positive integer or blank")
+        elif key == "label_order":
+            try:
+                order = json.loads(v.strip())
+            except (ValueError, TypeError) as exc:
+                raise CalendarError("label_order must be an inline JSON mapping") from exc
+            if (not isinstance(order, dict) or set(order) != set(values[key])
+                    or any(type(n) is not int or n <= 0 for n in order.values())
+                    or len(set(order.values())) != len(order)):
+                raise CalendarError("Invalid series label order")
+            values[key] = order
         else:
             values[key] = value
+    if values["label_total"] is not None and values["label_total"] < max(values["label_order"].values()):
+        raise CalendarError("label_total is less than the largest series label")
     if "timezone" not in seen or not values["timezone"]:
         raise CalendarError("config.yaml timezone is missing")
     return values
@@ -295,6 +316,37 @@ def match_day_windows(gw: int, calendar: dict | None = None) -> list[dict]:
     return [{**m, "gw": gw, "purpose": "live_reply_only"} for m in _row(gw, calendar)["matches"] if m["kickoff_utc"]]
 
 
+def live_watchlist_window(gw: int, calendar: dict | None = None, *,
+                          now: datetime | None = None) -> tuple[dict, list[dict]]:
+    """Date from official match calendar; scheduling is never the match kickoff.
+
+    Deadline-day watchlist posts at T+30 minutes. A later match day uses
+    07:00 local on its first scheduled match date. The first kickoff is context only.
+    """
+    now = utc(now or datetime.now(UTC))
+    calendar = calendar if calendar is not None else load_calendar(now=now)
+    row = _row(gw, calendar)
+    if row["finished"]:
+        raise CalendarError("Cannot draft a live watchlist for a completed gameweek")
+    deadline = utc(row["fpl_deadline_utc"])
+    zone = ZoneInfo(calendar["timezone"])
+    matches = sorted((m for m in row["matches"] if m["kickoff_utc"] and utc(m["kickoff_utc"]) > deadline),
+                     key=lambda m: utc(m["kickoff_utc"]))
+    if not matches:
+        raise CalendarError("No verified match day after fantasy deadline")
+    first = matches[0]
+    match_date = utc(first["kickoff_utc"]).astimezone(zone).date()
+    games = [m for m in matches if utc(m["kickoff_utc"]).astimezone(zone).date() == match_date]
+    scheduled = deadline + timedelta(minutes=30)
+    if scheduled.astimezone(zone).date() < match_date:
+        scheduled = datetime.combine(match_date, local_time(7), tzinfo=zone).astimezone(UTC)
+    if scheduled.astimezone(zone).date() != match_date or scheduled <= deadline or scheduled < now:
+        raise CalendarError("Live watchlist window is no longer valid")
+    return ({"gw": gw, "fpl_deadline_utc": stamp(deadline), "window": "live",
+             "scheduled_utc": stamp(scheduled), "scheduled_local": scheduled.astimezone(zone).isoformat(),
+             "match_date": match_date.isoformat(), "kickoff_utc": first["kickoff_utc"]}, games)
+
+
 def calendar_changes(old: dict | None, new: dict) -> list[dict]:
     if not old:
         return []
@@ -391,3 +443,4 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
