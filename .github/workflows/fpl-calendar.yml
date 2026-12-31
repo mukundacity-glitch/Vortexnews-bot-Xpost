@@ -1,0 +1,40 @@
+name: FPL calendar refresh (no publishing)
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: fpl-calendar-refresh
+  cancel-in-progress: false
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Validate calendar code
+        run: |
+          python3 -m unittest discover -s tests -v
+          python3 tools/check_calendar_contract.py
+      - name: Refresh official calendar if due
+        env:
+          MANUAL: ${{ github.event_name == 'workflow_dispatch' }}
+        run: |
+          if [ "$MANUAL" = true ]; then
+            python3 -m fpl_calendar refresh
+          else
+            python3 -m fpl_calendar refresh --if-due
+          fi
+      - name: Persist validated calendar and deadline flags
+        run: |
+          git add data/fpl_calendar.json data/reschedule_required.json
+          if [ -f data/changes.log ]; then git add data/changes.log; fi
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Refresh official FPL calendar [skip ci]"
+          git push origin HEAD:main
