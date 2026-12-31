@@ -40,23 +40,36 @@ def stamp(value: datetime) -> str:
     return utc(value).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
-def timezone_from_config(root: Path = ROOT) -> ZoneInfo:
-    """Strict single-key YAML config, with no third-party dependency."""
+def read_config(root: Path = ROOT) -> dict:
+    """Read the small scalar config; no third-party YAML dependency."""
     path = root / "config.yaml"
+    values = {"timezone": "America/New_York", "use_player_images": True}
     if not path.exists():
-        return ZoneInfo("America/New_York")
-    values = {}
+        return values
+    seen = set()
     for line in path.read_text(encoding="utf-8").splitlines():
         line = line.split("#", 1)[0].strip()
         if not line:
             continue
         k, sep, v = line.partition(":")
-        if not sep or k.strip() != "timezone" or k.strip() in values:
-            raise CalendarError("config.yaml must contain one timezone key")
-        values[k.strip()] = v.strip().strip(chr(34) + chr(39))
-    if not values.get("timezone"):
+        key = k.strip()
+        if not sep or key not in values or key in seen:
+            raise CalendarError("config.yaml has an unknown, invalid or duplicate key")
+        seen.add(key)
+        value = v.strip().strip(chr(34) + chr(39))
+        if key == "use_player_images":
+            if value.lower() not in ("true", "false"):
+                raise CalendarError("use_player_images must be true or false")
+            values[key] = value.lower() == "true"
+        else:
+            values[key] = value
+    if "timezone" not in seen or not values["timezone"]:
         raise CalendarError("config.yaml timezone is missing")
-    return ZoneInfo(values["timezone"])
+    return values
+
+
+def timezone_from_config(root: Path = ROOT) -> ZoneInfo:
+    return ZoneInfo(read_config(root)["timezone"])
 
 
 def _atomic(path: Path, text: str) -> None:
