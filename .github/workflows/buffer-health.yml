@@ -1,0 +1,22 @@
+name: Buffer X connection check
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/buffer-health.yml'
+permissions:
+  contents: read
+concurrency:
+  group: buffer-x-health
+  cancel-in-progress: false
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify saved Buffer token and X queue (read only)
+        env:
+          BUFFER_X_API_KEY: ${{ secrets.BUFFER_X_API_KEY }}
+        run: python3 buffer_health.py
