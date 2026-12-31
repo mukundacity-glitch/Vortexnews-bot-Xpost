@@ -1,0 +1,1 @@
+GW{gw} matchday watchlist: {match} at {kickoff} ET. {player1} leads our model with {xpts1} xPts; {player2} follows at {xpts2}. {reason_line} Which of these two would you rather own for this fixture? #FPL #FantasyPremierLeague #GW{gw}
