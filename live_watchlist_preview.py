@@ -17,7 +17,7 @@ def choose(calendar,bootstrap,fixtures,edition,consumer,now,inputs=None):
     fresh=next(r for r in official['gameweeks'] if r['gw']==gw['gw'])
     if fresh['fpl_deadline_utc']!=gw['fpl_deadline_utc'] or fresh['matches']!=gw['matches']:
         raise ValueError('Deadline or fixture moved; refresh calendar and review before drafting')
-    window,games=cal.live_watchlist_window(gw['gw'],calendar,now=now)
+    window,games=cal.live_watchlist_window(gw['gw'],calendar,now=now,day_offset=(inputs or {}).get('day_offset'))
     teams={t['id']:t for t in bootstrap['teams']}; player={p['id']:p for p in bootstrap['elements']}; byname={t['name']:t for t in teams.values()}
     matchups={}
     for m in games:
@@ -81,7 +81,8 @@ def render(gw,window,games,rows,receipt,inputs):
         raise ValueError('Text does not fit: '+s)
     def zone_text(k,s,color=navy):
         z=zones[k];text(s,z['x'],z['y'],z['w'],z['h'],z['font_size'],color,minsize=24)
-    zone_text('title',f'GW{gw["gw"]} {kick.strftime("%A").upper()} WATCHLIST');zone_text('label',label,muted)
+    day_text=window["day_name"].upper() if cfg.get("use_day_names",True) else f"MATCH DAY {window['match_day_number']}"
+    zone_text('title',f'GW{gw["gw"]} {day_text} WATCHLIST');zone_text('label',label,muted)
     zone_text('kickoff','FIRST KICKOFF  •  '+kick.strftime('%a %b %d, %I:%M %p %Z'),accent)
     enabled=cal.read_config(ROOT)['use_player_images']
     def assets(r): return image_for('players',r,enabled),image_for('teams',r,enabled)
@@ -120,3 +121,4 @@ def main():
     b=read(ROOT/'data/raw/bootstrap-static.json');f=read(ROOT/'data/raw/fixtures.json')
     inputs=read(args.inputs);data=choose(calendar,b,f,args.edition,args.consumer,now,inputs);out,meta=render(*data,inputs);print(json.dumps(meta,ensure_ascii=False))
 if __name__=='__main__':main()
+
