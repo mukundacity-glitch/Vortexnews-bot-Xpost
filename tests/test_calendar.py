@@ -118,6 +118,18 @@ class CalendarTests(unittest.TestCase):
             (root / "config.yaml").write_text("timezone: America/New_York\n")
             with self.assertRaises(f.CalendarError): f.load_calendar(root, self.now + timedelta(hours=1))
 
+    def test_optional_image_setting(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            path = root / "config.yaml"
+            self.assertTrue(f.read_config(root)["use_player_images"])
+            path.write_text("timezone: America/New_York\nuse_player_images: false\n")
+            self.assertFalse(f.read_config(root)["use_player_images"])
+            self.assertEqual(f.timezone_from_config(root).key, "America/New_York")
+            path.write_text("timezone: America/New_York\nuse_player_images: maybe\n")
+            with self.assertRaises(f.CalendarError):
+                f.read_config(root)
+
     def test_missing_kickoff_warning(self):
         data = copy.deepcopy(self.fixtures)
         data[0]["kickoff_time"] = None
