@@ -15,7 +15,7 @@ def audit(root: Path = ROOT) -> list[str]:
         if not path.is_file():
             continue
         rel = path.relative_to(root)
-        if any(part in {".git", ".venv", "node_modules", "__pycache__", "tests", "data"} for part in rel.parts):
+        if any(part in {".git", ".venv", "node_modules", "__pycache__", "tests", "data", "out"} for part in rel.parts):
             continue
         if rel.as_posix() in {"fpl_calendar.py", "tools/check_calendar_contract.py"} or path.suffix not in {".py", ".js", ".ts", ".tsx", ".jsx", ".json", ".yaml", ".yml", ".sh"}:
             continue
