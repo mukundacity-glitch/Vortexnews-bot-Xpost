@@ -438,14 +438,10 @@ def day_post_plan(gw: int, day_offset: int, calendar: dict, posts: list | None =
     later_deadlines = [utc(r["fpl_deadline_utc"]) for r in calendar["gameweeks"]
                        if utc(r["fpl_deadline_utc"]) > deadline]
     next_lock = min(later_deadlines, default=None)
-    reserved = {utc(w["scheduled_utc"]) for r in calendar["gameweeks"]
-                if utc(r["fpl_deadline_utc"]) > deadline
-                for name, w in posting_windows(r["gw"], calendar).items()
-                if name.startswith("T-")}
     review = selected[1]
     if review["eligible"]:
         transfer_time = utc(review["scheduled_utc"]) + timedelta(hours=1)
-        if next_lock and transfer_time < next_lock and transfer_time not in reserved:
+        if next_lock and transfer_time < next_lock:
             selected.append({**review, "window": "transfer_decision", "slot": 3,
                              "scheduled_utc": stamp(transfer_time),
                              "scheduled_local": transfer_time.astimezone(zone).isoformat(),
@@ -610,6 +606,7 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
 
 
 
