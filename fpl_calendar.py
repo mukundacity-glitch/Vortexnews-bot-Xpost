@@ -45,7 +45,8 @@ def read_config(root: Path = ROOT) -> dict:
     path = root / "config.yaml"
     values = {"timezone": "America/New_York", "use_player_images": True,
               "approval_mode": True, "use_day_names": True, "entry_id": None,
-              "label_order": {"t48": 1, "t24": 2, "t3": 3, "t1": 4, "live": 5, "day_review": 6, "transfer_decision": 7, "buy_or_roll": 8, "recap": 9},
+              "chip_strategy_peak_hour": 19,
+              "label_order": {"t48": 1, "t24": 2, "t3": 3, "t1": 4, "live": 5, "day_review": 6, "transfer_decision": 7, "buy_or_roll": 8, "recap": 9, "chip_strategy": 10},
               "label_total": None}
     if not path.exists():
         return values
@@ -71,6 +72,10 @@ def read_config(root: Path = ROOT) -> dict:
                 values[key] = int(value)
             else:
                 raise CalendarError(f"{key} must be a positive integer or blank")
+        elif key == "chip_strategy_peak_hour":
+            if not value.isdigit() or not 0 <= int(value) <= 23:
+                raise CalendarError("chip_strategy_peak_hour must be a local hour")
+            values[key] = int(value)
         elif key == "label_order":
             try:
                 order = json.loads(v.strip())
@@ -606,6 +611,7 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
 
 
 
