@@ -24,7 +24,8 @@ class LiveWatchlistTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             p=Path(tmp)/'config.yaml';p.write_text('timezone: America/New_York\nuse_player_images: false\nlabel_total:\napproval_mode: true\n')
             c=cal.read_config(Path(tmp));self.assertEqual(c['label_order']['live'],5);self.assertIsNone(c['label_total']);self.assertTrue(c['approval_mode']);self.assertFalse(c['use_player_images'])
-            p.write_text('timezone: America/New_York\nlabel_total: 7\nlabel_order: '+json.dumps({'t48':1,'t24':2,'t3':3,'t1':4,'live':5,'day_review':6,'recap':7})+'\n')
-            self.assertEqual(cal.read_config(Path(tmp))['label_total'],7)
+            p.write_text('timezone: America/New_York\nlabel_total: 9\nlabel_order: '+json.dumps({'t48':1,'t24':2,'t3':3,'t1':4,'live':5,'day_review':6,'transfer_decision':7,'buy_or_roll':8,'recap':9})+'\n')
+            self.assertEqual(cal.read_config(Path(tmp))['label_total'],9)
 if __name__=='__main__':unittest.main()
+
 
