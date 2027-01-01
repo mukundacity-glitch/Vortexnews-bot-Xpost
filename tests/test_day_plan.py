@@ -9,8 +9,8 @@ class DayPlanTest(unittest.TestCase):
         def match(n,h):
             return {"home":f"H{h}", "away":f"A{h}", "kickoff_utc":c.stamp(self.d+timedelta(days=n,hours=h))}
         self.cal={"timezone":"America/New_York","gameweeks":[
-            {"gw":5,"finished":False,"fpl_deadline_utc":c.stamp(self.d),"matches":[match(0,2),match(2,2),match(2,5)]},
-            {"gw":6,"finished":False,"fpl_deadline_utc":c.stamp(self.d+timedelta(days=5)),"matches":[]}]}
+            {"gw":5,"is_current":True,"finished":False,"fpl_deadline_utc":c.stamp(self.d),"matches":[match(0,2),match(2,2),match(2,5)]},
+            {"gw":6,"is_current":False,"is_next":True,"finished":False,"fpl_deadline_utc":c.stamp(self.d+timedelta(days=5)),"matches":[]}]}
     def test_empty_day_and_dynamic_offset(self):
         self.assertEqual(c.day_post_plan(5,3,self.cal,now=self.d)["posts"],[])
         p=c.day_post_plan(5,2,self.cal,now=self.d)
@@ -33,6 +33,11 @@ class DayPlanTest(unittest.TestCase):
         p=c.day_post_plan(5,2,self.cal,now=self.d)["posts"][-1]
         self.assertEqual(c.flagged_posts([{**p,"id":"recap","status":"scheduled"}],new,changes)[0]["reason"],"fixtures_changed")
     def test_current_vs_upcoming(self):
-        self.assertEqual(c.matchday_gameweek(self.cal,self.d-timedelta(hours=1))["gw"],5)
+        self.assertIsNone(c.matchday_gameweek(self.cal,self.d-timedelta(hours=1)))
+        self.assertEqual(c.matchday_gameweek(self.cal,self.d)["gw"],5)
         self.cal["gameweeks"][0]["finished"]=True
-        self.assertEqual(c.matchday_gameweek(self.cal,self.d+timedelta(hours=1))["gw"],6)
+        self.assertEqual(c.matchday_gameweek(self.cal,self.d+timedelta(hours=1))["gw"],5)
+        self.cal["gameweeks"][0]["is_current"]=False
+        self.assertIsNone(c.matchday_gameweek(self.cal,self.d+timedelta(hours=1)))
+        self.cal["gameweeks"][1]["is_current"]=True
+        self.assertEqual(c.matchday_gameweek(self.cal,self.d+timedelta(days=5))["gw"],6)
