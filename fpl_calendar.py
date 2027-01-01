@@ -363,13 +363,18 @@ def matchday_post_windows(gw: int, calendar: dict | None = None) -> list[dict]:
 
 
 def matchday_gameweek(calendar: dict, now: datetime | None = None) -> dict | None:
-    """Use a live unfinished event, otherwise the next unfinished deadline."""
+    """Use only the official current event, even after its matches finish.
+
+    Never silently substitute the next event for D+N; before the first
+    current event exists, return None. Explicit --gw may select an event.
+    """
     now = utc(now or datetime.now(UTC))
-    active = [row for row in calendar["gameweeks"] if not row["finished"]
-              and utc(row["fpl_deadline_utc"]) <= now]
-    if active:
-        return max(active, key=lambda row: utc(row["fpl_deadline_utc"]))
-    return next_deadline(calendar, now)
+    current = [row for row in calendar["gameweeks"] if row.get("is_current") is True]
+    if len(current) > 1:
+        raise CalendarError("Multiple official current gameweeks")
+    if not current or utc(current[0]["fpl_deadline_utc"]) > now:
+        return None
+    return current[0]
 
 
 def day_post_plan(gw: int, day_offset: int, calendar: dict, posts: list | None = None,
@@ -544,7 +549,7 @@ def main() -> None:
                 parser.error("--day-offset required for day-plan")
             row = _row(args.gw, calendar) if args.gw is not None else matchday_gameweek(calendar)
             if row is None:
-                raise CalendarError("No current or upcoming unfinished gameweek")
+                raise CalendarError("No official current gameweek; use --gw only for an explicitly chosen event")
             path = args.root / "data/posts.log"
             records = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()
                        if line.strip()] if path.exists() else []
@@ -557,6 +562,7 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
 
 
 
