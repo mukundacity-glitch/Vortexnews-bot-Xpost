@@ -10,7 +10,7 @@ import fpl_calendar as cal
 PRIORITY = {
     "T-3h": 1, "T-1h": 1, "T-24h": 2, "T-48h": 2,
     "live": 3, "day_review": 4, "recap": 5,
-    "transfer_decision": 6, "buy_or_roll": 7,
+    "transfer_decision": 6, "buy_or_roll": 7, "chip_strategy": 8,
 }
 CAP = 3
 SPACING = timedelta(minutes=90)
@@ -22,7 +22,38 @@ def key(post):
     return (post["gw"], post["fpl_deadline_utc"], post["window"], post.get("anchor"))
 
 
-def candidate_windows(calendar, now, days=4):
+def chip_strategy_candidate(row, calendar, now, peak_hour=19, posts=()):
+    """One optional evening slot before the next fantasy deadline."""
+    zone = ZoneInfo(calendar["timezone"])
+    lock = cal.utc(row["fpl_deadline_utc"])
+    if row["finished"] or now >= lock:
+        return None
+    if any(p.get("gw") == row["gw"] and p.get("window") == "chip_strategy"
+           and p.get("fpl_deadline_utc") == row["fpl_deadline_utc"]
+           and (p.get("status") in {"published", "scheduled", "queued"} or p.get("png"))
+           for p in posts):
+        return None
+    previous = max((r for r in calendar["gameweeks"] if cal.utc(r["fpl_deadline_utc"]) < lock),
+                   key=lambda r:cal.utc(r["fpl_deadline_utc"]),default=None)
+    if previous and any(not m["kickoff_utc"] for m in previous["matches"]):
+        return None
+    finish_est = max((cal.utc(m["kickoff_utc"])+timedelta(hours=2)
+                      for m in (previous or {}).get("matches",[]) if m["kickoff_utc"]),
+                     default=now)
+    day = lock.astimezone(zone).date() - timedelta(days=1)
+    peak = datetime.combine(day,datetime.min.time(),tzinfo=zone)+timedelta(hours=peak_hour)
+    limit = datetime.combine(day+timedelta(days=1),datetime.min.time(),tzinfo=zone)
+    expiry = min(limit.astimezone(cal.UTC),lock,peak.astimezone(cal.UTC)+timedelta(hours=3))
+    desired = max(peak.astimezone(cal.UTC),finish_est)
+    if desired < now or desired >= expiry:
+        return None
+    return {"gw":row["gw"],"window":"chip_strategy","fpl_deadline_utc":row["fpl_deadline_utc"],
+            "scheduled_utc":cal.stamp(desired),"scheduled_local":desired.astimezone(zone).isoformat(),
+            "expiry_utc":cal.stamp(expiry),"requires_fresh_canonical_edition":True,
+            "requires_previous_matches_complete":True,"optional":True}
+
+
+def candidate_windows(calendar, now, days=4, *, posts=(), peak_hour=19):
     """Calendar-derived candidates only, including conditional content slots."""
     zone = ZoneInfo(calendar["timezone"])
     local_today = now.astimezone(zone).date()
@@ -39,6 +70,9 @@ def candidate_windows(calendar, now, days=4):
                 if name in PRIORITY:
                     candidates.append({**w, "expiry_utc": cal.stamp(lock),
                                        "requires_verified_news": name == "T-1h"})
+        chip=chip_strategy_candidate(row,calendar,now,peak_hour,posts)
+        if chip:
+            candidates.append(chip)
         # Include the final-day recap even when its match day was earlier.
         for offset in sorted({w["day_offset"] for w in cal.matchday_post_windows(row["gw"], calendar)}):
             for w in cal.day_post_plan(row["gw"], offset, calendar, now=now)["posts"]:
@@ -148,7 +182,10 @@ def main():
     calendar=cal.load_calendar(now=now)
     if not 1 <= args.days <= 14:
         parser.error("--days must be between 1 and 14")
-    candidates=candidate_windows(calendar,now,args.days)
+    log=cal.ROOT/"data/posts.log"
+    records=[json.loads(line) for line in log.read_text().splitlines() if line.strip()] if log.exists() else []
+    candidates=candidate_windows(calendar,now,args.days,posts=records,
+                                 peak_hour=cal.read_config()["chip_strategy_peak_hour"])
     # A local queue record can be used to include already-pending proposals.
     # It is NOT evidence of the actual remote queue or publication.
     occupancy=json.loads((cal.ROOT/"data/scheduled_posts.json").read_text())
@@ -167,3 +204,4 @@ def main():
 
 if __name__=="__main__":
     main()
+
