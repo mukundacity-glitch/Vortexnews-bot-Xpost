@@ -6,23 +6,16 @@ from PIL import Image,ImageDraw,ImageFont,ImageChops
 import fpl_calendar as cal
 from post_drafts import image_for
 from caption_policy import validate_caption
+from result_gates import final_day_fixtures
 ROOT=Path(__file__).resolve().parent
 def read(p):return json.loads(p.read_text(encoding='utf-8'))
 
 def review_data(window,bootstrap,fixtures,picks,live,now):
     """Best/worst are raw fixture points among owned starting players, not captain multiplied."""
-    if not window["eligible"] or window["scheduled_matches"]<2:
-        raise ValueError("Fewer than two scheduled matches: skip review")
     teams={t['id']:t for t in bootstrap['teams']}
-    def ident(f):return (teams[f['team_h']]['name'],teams[f['team_a']]['name'],cal.utc(f['kickoff_time']))
-    expected={(m['home'],m['away'],cal.utc(m['kickoff_utc'])) for m in window['matches']}
-    actual=[f for f in fixtures if f.get('event')==window['gw'] and f.get('kickoff_time') and ident(f) in expected]
-    if len(actual)!=len(expected):raise ValueError('Fixture moved or postponed: refresh before review')
-    completed=[f for f in actual if f.get('finished') or f.get('finished_provisional')]
-    if len(completed)<2:raise ValueError('Fewer than two matches actually completed: skip review')
-    if len(completed)!=len(actual):raise ValueError('Last match has not completed: no day review yet')
+    completed=final_day_fixtures(window,bootstrap,fixtures,now)
     fixture_ids={f['id'] for f in completed}
-    provisional=not all(f.get('finished') for f in completed)
+    provisional=False
     event=next((e for e in bootstrap['events'] if e['id']==window['gw']),None)
     provisional=provisional or not bool(event and event.get('data_checked'))
     players={p['id']:p for p in bootstrap['elements']}; returns={e['id']:e for e in live['elements']}
@@ -128,3 +121,4 @@ def main():
     data=review_data(window,b,fixtures,picks,live,now)
     out,meta=render(window,data,inputs);print(json.dumps(meta,ensure_ascii=False))
 if __name__=='__main__': main()
+
