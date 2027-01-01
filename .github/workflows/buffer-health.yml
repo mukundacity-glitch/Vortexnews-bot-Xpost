@@ -16,6 +16,8 @@ jobs:
     timeout-minutes: 3
     steps:
       - uses: actions/checkout@v4
+      - name: Test rate-limit handling without credentials
+        run: python3 -m unittest discover -s tests -p test_buffer_health.py
       - name: Verify saved Buffer token and X queue (read only)
         env:
           BUFFER_X_API_KEY: ${{ secrets.BUFFER_X_API_KEY }}
