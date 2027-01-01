@@ -45,7 +45,7 @@ def read_config(root: Path = ROOT) -> dict:
     path = root / "config.yaml"
     values = {"timezone": "America/New_York", "use_player_images": True,
               "approval_mode": True, "use_day_names": True, "entry_id": None,
-              "label_order": {"t48": 1, "t24": 2, "t3": 3, "t1": 4, "live": 5, "day_review": 6, "recap": 7},
+              "label_order": {"t48": 1, "t24": 2, "t3": 3, "t1": 4, "live": 5, "day_review": 6, "transfer_decision": 7, "buy_or_roll": 8, "recap": 9},
               "label_total": None}
     if not path.exists():
         return values
@@ -362,6 +362,71 @@ def matchday_post_windows(gw: int, calendar: dict | None = None) -> list[dict]:
     return windows
 
 
+def matchday_gameweek(calendar: dict, now: datetime | None = None) -> dict | None:
+    """Use a live unfinished event, otherwise the next unfinished deadline."""
+    now = utc(now or datetime.now(UTC))
+    active = [row for row in calendar["gameweeks"] if not row["finished"]
+              and utc(row["fpl_deadline_utc"]) <= now]
+    if active:
+        return max(active, key=lambda row: utc(row["fpl_deadline_utc"]))
+    return next_deadline(calendar, now)
+
+
+def day_post_plan(gw: int, day_offset: int, calendar: dict, posts: list | None = None,
+                  *, now: datetime | None = None) -> dict:
+    """Plan D+N only; actual results, template checks and approval are separate gates."""
+    if type(day_offset) is not int or day_offset < 0:
+        raise CalendarError("D+N must be a nonnegative integer")
+    row = _row(gw, calendar)
+    now = utc(now or datetime.now(UTC))
+    zone = ZoneInfo(calendar["timezone"])
+    deadline = utc(row["fpl_deadline_utc"])
+    day = deadline.astimezone(zone).date() + timedelta(days=day_offset)
+    windows = matchday_post_windows(gw, calendar)
+    selected = [w for w in windows if w["day_offset"] == day_offset]
+    plan = {"gw": gw, "anchor": f"D+{day_offset}", "match_date": day.isoformat(),
+            "day_name": day.strftime("%A"), "scheduled_matches": 0, "posts": []}
+    if not selected:
+        return plan
+    plan["scheduled_matches"] = selected[0]["scheduled_matches"]
+    later_deadlines = [utc(r["fpl_deadline_utc"]) for r in calendar["gameweeks"]
+                       if utc(r["fpl_deadline_utc"]) > deadline]
+    next_lock = min(later_deadlines, default=None)
+    reserved = {utc(w["scheduled_utc"]) for r in calendar["gameweeks"]
+                if utc(r["fpl_deadline_utc"]) > deadline
+                for name, w in posting_windows(r["gw"], calendar).items()
+                if name.startswith("T-")}
+    review = selected[1]
+    if review["eligible"]:
+        transfer_time = utc(review["scheduled_utc"]) + timedelta(hours=1)
+        if next_lock and transfer_time < next_lock and transfer_time not in reserved:
+            selected.append({**review, "window": "transfer_decision", "slot": 3,
+                             "scheduled_utc": stamp(transfer_time),
+                             "scheduled_local": transfer_time.astimezone(zone).isoformat(),
+                             "requires_completed_review": True})
+    if day_offset == max(w["day_offset"] for w in windows):
+        # End is estimated as kickoff + 2h; actual final whistle needs confirmation.
+        recap_time = utc(review["last_kickoff_utc"]) + timedelta(hours=26)
+        selected.append({**review, "window": "recap", "slot": None, "eligible": True,
+                         "scheduled_utc": stamp(recap_time),
+                         "scheduled_local": recap_time.astimezone(zone).isoformat(),
+                         "requires_all_matches_complete": True, "estimated_end": True})
+    for w in selected:
+        if not w["eligible"] or utc(w["scheduled_utc"]) < now:
+            continue
+        already = any(p.get("gw") == gw and p.get("window") == w["window"]
+                      and ((p.get("anchor") == w["anchor"] and
+                            p.get("fpl_deadline_utc") == w["fpl_deadline_utc"])
+                           or p.get("match_date") == w["match_date"]
+                           or p.get("scheduled_utc") == w["scheduled_utc"])
+                      and (p.get("created") is True or p.get("png") or
+                           p.get("status") in {"draft", "scheduled", "queued", "published"})
+                      for p in (posts or []))
+        if not already:
+            plan["posts"].append({**w, "requires_actual_results": w["window"] != "live"})
+    return plan
+
+
 def live_watchlist_window(gw: int, calendar: dict | None = None, *,
                           now: datetime | None = None, day_offset: int | None = None) -> tuple[dict, list[dict]]:
     now = utc(now or datetime.now(UTC))
@@ -393,6 +458,12 @@ def calendar_changes(old: dict | None, new: dict) -> list[dict]:
         if before != after:
             changes.append({"type": "deadline_changed" if before and after else "gameweek_set_changed",
                             "gw": gw, "old_fpl_deadline_utc": before, "new_fpl_deadline_utc": after})
+        if gw in prev and gw in curr:
+            def signature(row):
+                return sorted((m["home"], m["away"], m["kickoff_utc"] or "") for m in row["matches"])
+            if signature(prev[gw]) != signature(curr[gw]):
+                changes.append({"type": "fixtures_changed", "gw": gw,
+                                "old_matches": signature(prev[gw]), "new_matches": signature(curr[gw])})
     return changes
 
 
@@ -407,10 +478,13 @@ def flagged_posts(posts: list, calendar: dict, changes: list[dict]) -> list[dict
         gw = post.get("gw")
         current = rows.get(gw, {}).get("fpl_deadline_utc")
         old = post.get("fpl_deadline_utc")
-        if rollover or not old or current != old:
+        affected_fixture_post = (post.get("window") in {"live", "day_review", "transfer_decision", "buy_or_roll", "recap"}
+                                 and any(c.get("gw") == gw and c["type"] == "fixtures_changed" for c in changes))
+        if rollover or not old or current != old or affected_fixture_post:
             flags.append({"post_id": post.get("id"), "gw": gw, "window": post.get("window"),
                           "old_fpl_deadline_utc": old, "new_fpl_deadline_utc": current,
-                          "reason": "season_rollover" if rollover else "deadline_missing_or_changed",
+                          "reason": ("season_rollover" if rollover else "deadline_missing_or_changed"
+                                     if not old or current != old else "fixtures_changed"),
                           "status": "needs_reschedule"})
     return flags
 
@@ -448,9 +522,10 @@ def refresh(root: Path = ROOT, *, if_due: bool = False, now: datetime | None = N
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["refresh", "next", "windows"])
+    parser.add_argument("command", choices=["refresh", "next", "windows", "day-plan"])
     parser.add_argument("--if-due", action="store_true")
     parser.add_argument("--gw", type=int)
+    parser.add_argument("--day-offset", type=int)
     parser.add_argument("--root", type=Path, default=ROOT)
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
@@ -464,6 +539,16 @@ def main() -> None:
             upcoming = [r for r in calendar["gameweeks"] if not r["finished"] and utc(r["fpl_deadline_utc"]) > now]
             for row in sorted(upcoming, key=lambda r: r["fpl_deadline_utc"])[:3]:
                 print(f"GW{row['gw']} | {row['fpl_deadline_utc']} | {row['fpl_deadline_local']}")
+        elif args.command == "day-plan":
+            if args.day_offset is None:
+                parser.error("--day-offset required for day-plan")
+            row = _row(args.gw, calendar) if args.gw is not None else matchday_gameweek(calendar)
+            if row is None:
+                raise CalendarError("No current or upcoming unfinished gameweek")
+            path = args.root / "data/posts.log"
+            records = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()
+                       if line.strip()] if path.exists() else []
+            print(json.dumps(day_post_plan(row["gw"], args.day_offset, calendar, records), indent=2))
         else:
             if args.gw is None:
                 parser.error("--gw required for windows")
@@ -472,5 +557,6 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
 
 
