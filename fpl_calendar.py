@@ -7,7 +7,7 @@ import logging
 import os
 import tempfile
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from urllib.error import URLError
@@ -363,18 +363,55 @@ def matchday_post_windows(gw: int, calendar: dict | None = None) -> list[dict]:
 
 
 def matchday_gameweek(calendar: dict, now: datetime | None = None) -> dict | None:
-    """Use only the official current event, even after its matches finish.
+    """Default anchor for a relative D+N request without an explicit GW.
 
-    Never silently substitute the next event for D+N; before the first
-    current event exists, return None. Explicit --gw may select an event.
+    Only an elapsed fantasy deadline can anchor it. Date requests instead
+    resolve fixtures by their own event, and never use is_current/is_next.
     """
     now = utc(now or datetime.now(UTC))
-    current = [row for row in calendar["gameweeks"] if row.get("is_current") is True]
-    if len(current) > 1:
-        raise CalendarError("Multiple official current gameweeks")
-    if not current or utc(current[0]["fpl_deadline_utc"]) > now:
+    return max((row for row in calendar["gameweeks"]
+                if utc(row["fpl_deadline_utc"]) <= now),
+               key=lambda row: utc(row["fpl_deadline_utc"]), default=None)
+
+
+def fixture_gameweeks_on(local_date: date, calendar: dict) -> list[dict]:
+    """Each normalized GW row contains only fixtures assigned via fixture.event."""
+    zone = ZoneInfo(calendar["timezone"])
+    return [row for row in calendar["gameweeks"] if any(
+        m["kickoff_utc"] and utc(m["kickoff_utc"]).astimezone(zone).date() == local_date
+        for m in row["matches"])]
+
+
+def next_fixture_gameweek(row: dict, calendar: dict, now: datetime) -> dict | None:
+    """Informational only, never a fallback for a post request."""
+    candidates = []
+    for r in calendar["gameweeks"]:
+        if utc(r["fpl_deadline_utc"]) <= utc(row["fpl_deadline_utc"]):
+            continue
+        upcoming = [utc(m["kickoff_utc"]) for m in r["matches"]
+                    if m["kickoff_utc"] and utc(m["kickoff_utc"]) >= now]
+        if upcoming:
+            candidates.append((min(upcoming), r))
+    if not candidates:
         return None
-    return current[0]
+    kickoff, r = min(candidates, key=lambda pair: pair[0])
+    zone = ZoneInfo(calendar["timezone"])
+    return {"gw": r["gw"], "fpl_deadline_utc": r["fpl_deadline_utc"],
+            "fpl_deadline_local": utc(r["fpl_deadline_utc"]).astimezone(zone).isoformat(),
+            "first_kickoff_local": kickoff.astimezone(zone).isoformat()}
+
+
+def date_post_plans(local_date: date, calendar: dict, posts: list | None = None,
+                    *, now: datetime | None = None) -> dict:
+    """Plan each event with matches on the selected local date independently."""
+    zone = ZoneInfo(calendar["timezone"])
+    groups = []
+    for row in fixture_gameweeks_on(local_date, calendar):
+        offset = (local_date - utc(row["fpl_deadline_utc"]).astimezone(zone).date()).days
+        groups.append(day_post_plan(row["gw"], offset, calendar, posts, now=now))
+    return {"match_date": local_date.isoformat(), "gameweeks": groups,
+            "multiple_gameweeks": len(groups) > 1,
+            "scheduled_matches": sum(p["scheduled_matches"] for p in groups)}
 
 
 def day_post_plan(gw: int, day_offset: int, calendar: dict, posts: list | None = None,
@@ -389,9 +426,13 @@ def day_post_plan(gw: int, day_offset: int, calendar: dict, posts: list | None =
     day = deadline.astimezone(zone).date() + timedelta(days=day_offset)
     windows = matchday_post_windows(gw, calendar)
     selected = [w for w in windows if w["day_offset"] == day_offset]
-    plan = {"gw": gw, "anchor": f"D+{day_offset}", "match_date": day.isoformat(),
+    plan = {"gw": gw, "fpl_deadline_utc": stamp(deadline),
+            "fpl_deadline_local": deadline.astimezone(zone).isoformat(),
+            "anchor": f"D+{day_offset}", "match_date": day.isoformat(),
             "day_name": day.strftime("%A"), "scheduled_matches": 0, "posts": []}
     if not selected:
+        if row["finished"]:
+            plan["next_fixture_gameweek"] = next_fixture_gameweek(row, calendar, now)
         return plan
     plan["scheduled_matches"] = selected[0]["scheduled_matches"]
     later_deadlines = [utc(r["fpl_deadline_utc"]) for r in calendar["gameweeks"]
@@ -531,6 +572,7 @@ def main() -> None:
     parser.add_argument("--if-due", action="store_true")
     parser.add_argument("--gw", type=int)
     parser.add_argument("--day-offset", type=int)
+    parser.add_argument("--date", type=date.fromisoformat, help="ET calendar date; group by fixture event")
     parser.add_argument("--root", type=Path, default=ROOT)
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
@@ -545,15 +587,21 @@ def main() -> None:
             for row in sorted(upcoming, key=lambda r: r["fpl_deadline_utc"])[:3]:
                 print(f"GW{row['gw']} | {row['fpl_deadline_utc']} | {row['fpl_deadline_local']}")
         elif args.command == "day-plan":
-            if args.day_offset is None:
-                parser.error("--day-offset required for day-plan")
-            row = _row(args.gw, calendar) if args.gw is not None else matchday_gameweek(calendar)
-            if row is None:
-                raise CalendarError("No official current gameweek; use --gw only for an explicitly chosen event")
+            if (args.day_offset is None) == (args.date is None):
+                parser.error("Specify exactly one of --day-offset or --date")
+            if args.date is not None and args.gw is not None:
+                parser.error("--date resolves all fixture gameweeks; do not pass --gw")
             path = args.root / "data/posts.log"
             records = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()
                        if line.strip()] if path.exists() else []
-            print(json.dumps(day_post_plan(row["gw"], args.day_offset, calendar, records), indent=2))
+            if args.date is not None:
+                result = date_post_plans(args.date, calendar, records)
+            else:
+                row = _row(args.gw, calendar) if args.gw is not None else matchday_gameweek(calendar)
+                if row is None:
+                    raise CalendarError("No elapsed fantasy deadline; specify --gw explicitly")
+                result = day_post_plan(row["gw"], args.day_offset, calendar, records)
+            print(json.dumps(result, indent=2))
         else:
             if args.gw is None:
                 parser.error("--gw required for windows")
@@ -562,6 +610,7 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
 
 
 
