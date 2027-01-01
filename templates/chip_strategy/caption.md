@@ -1,0 +1,1 @@
+GW{gw} Chip Strategy: {pool_sentence} The Vortex outlook compares five gameweeks and longer chip windows. Recheck your own squad, minutes, fixtures and chip availability before deciding. Which chip are you planning to use next? #FPL #FantasyPremierLeague #GW{gw}
