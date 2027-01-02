@@ -1,0 +1,77 @@
+test_batch_orgs (test_buffer_health.BufferTests.test_batch_orgs) ... ok
+test_header_fallback (test_buffer_health.BufferTests.test_header_fallback) ... ok
+test_limit_window_and_wait (test_buffer_health.BufferTests.test_limit_window_and_wait) ... ok
+test_no_retry_or_write (test_buffer_health.BufferTests.test_no_retry_or_write) ... Verified @FPLVortexM: 0 scheduled posts; cap 10.
+Read-only health check passed. No post was created.
+Buffer rate-limit diagnostic: {"http_status": 429, "retried": false, "retry_after_seconds": 1234, "stage": "account", "status": "rate_limited", "window": "30d", "write_attempted": false}
+ok
+test_cadence_and_rollover (test_calendar.CalendarTests.test_cadence_and_rollover) ... Unassigned fixture 4; not used for windows
+Unassigned fixture 4; not used for windows
+ok
+test_dst_and_double_gameweek (test_calendar.CalendarTests.test_dst_and_double_gameweek) ... Unassigned fixture 4; not used for windows
+ok
+test_metadata_and_expired_window (test_calendar.CalendarTests.test_metadata_and_expired_window) ... Unassigned fixture 4; not used for windows
+ok
+test_missing_kickoff_warning (test_calendar.CalendarTests.test_missing_kickoff_warning) ... Unassigned fixture 4; not used for windows
+ok
+test_missing_or_late_deadline_fails (test_calendar.CalendarTests.test_missing_or_late_deadline_fails) ... Unassigned fixture 4; not used for windows
+ok
+test_next_skips_live_unfinished_gw (test_calendar.CalendarTests.test_next_skips_live_unfinished_gw) ... Unassigned fixture 4; not used for windows
+ok
+test_optional_image_setting (test_calendar.CalendarTests.test_optional_image_setting) ... Unassigned fixture 4; not used for windows
+ok
+test_overlap_warning_and_nonmonotonic_failure (test_calendar.CalendarTests.test_overlap_warning_and_nonmonotonic_failure) ... Unassigned fixture 4; not used for windows
+ok
+test_reschedule_flags_and_atomic_refresh (test_calendar.CalendarTests.test_reschedule_flags_and_atomic_refresh) ... Unassigned fixture 4; not used for windows
+Unassigned fixture 4; not used for windows
+Unassigned fixture 4; not used for windows
+Unassigned fixture 4; not used for windows
+1 official calendar change(s), 1 post(s) need review
+ok
+test_stale_fails_and_config (test_calendar.CalendarTests.test_stale_fails_and_config) ... Unassigned fixture 4; not used for windows
+ok
+test_windows_are_deadline_not_kickoff (test_calendar.CalendarTests.test_windows_are_deadline_not_kickoff) ... Unassigned fixture 4; not used for windows
+ok
+test_inclusive_bounds (test_caption_policy.CaptionPolicyTest.test_inclusive_bounds) ... ok
+test_reject_length (test_caption_policy.CaptionPolicyTest.test_reject_length) ... ok
+test_spaces_and_newlines_count (test_caption_policy.CaptionPolicyTest.test_spaces_and_newlines_count) ... ok
+test_tag_counts (test_caption_policy.CaptionPolicyTest.test_tag_counts) ... ok
+test_caption_and_render_integrity (test_chip_strategy.ChipTests.test_caption_and_render_integrity) ... ok
+test_duplicate_chip_strategy_and_lower_priority (test_chip_strategy.ChipTests.test_duplicate_chip_strategy_and_lower_priority) ... ok
+test_pool_and_no_unverified_gain (test_chip_strategy.ChipTests.test_pool_and_no_unverified_gain) ... ok
+test_blocks_hardcoded_deadline_and_direct_api (test_contract.ContractTests.test_blocks_hardcoded_deadline_and_direct_api) ... ok
+test_date_uses_fixture_event_even_with_misleading_flags (test_day_plan.DayPlanTest.test_date_uses_fixture_event_even_with_misleading_flags) ... ok
+test_deadline_anchor_ignores_flags (test_day_plan.DayPlanTest.test_deadline_anchor_ignores_flags) ... ok
+test_dedup_and_expired (test_day_plan.DayPlanTest.test_dedup_and_expired) ... ok
+test_empty_day_and_dynamic_offset (test_day_plan.DayPlanTest.test_empty_day_and_dynamic_offset) ... ok
+test_finished_anchor_next_is_information_not_post (test_day_plan.DayPlanTest.test_finished_anchor_next_is_information_not_post) ... ok
+test_fixture_move_flags_recap (test_day_plan.DayPlanTest.test_fixture_move_flags_recap) ... ok
+test_single_match_no_review_transfer (test_day_plan.DayPlanTest.test_single_match_no_review_transfer) ... ok
+test_offsets_and_counts (test_day_review.DayWindowTests.test_offsets_and_counts) ... ok
+test_completed_fixture_only_and_provisional (test_day_review.ReviewResultTests.test_completed_fixture_only_and_provisional) ... ok
+test_moved_fixture_skips (test_day_review.ReviewResultTests.test_moved_fixture_skips) ... ok
+test_one_match_completed_skips (test_day_review.ReviewResultTests.test_one_match_completed_skips) ... ok
+test_label_config_compatible (test_live_watchlist.LiveWatchlistTest.test_label_config_compatible) ... ok
+test_next_day_uses_local_match_date_and_dst (test_live_watchlist.LiveWatchlistTest.test_next_day_uses_local_match_date_and_dst) ... ok
+test_no_backdating (test_live_watchlist.LiveWatchlistTest.test_no_backdating) ... ok
+test_same_day_deadline_not_kickoff (test_live_watchlist.LiveWatchlistTest.test_same_day_deadline_not_kickoff) ... ok
+test_caption_override_rejects_short (test_post_drafts.PostDraftsTest.test_caption_override_rejects_short) ... ok
+test_disabled_or_invalid_image_no_network (test_post_drafts.PostDraftsTest.test_disabled_or_invalid_image_no_network) ... ok
+test_failed_image_no_substitute (test_post_drafts.PostDraftsTest.test_failed_image_no_substitute) ... ok
+test_selection_filters_and_order (test_post_drafts.PostDraftsTest.test_selection_filters_and_order) ... ok
+test_added_fixture_detected (test_result_gates.ResultsTest.test_added_fixture_detected) ... ok
+test_hold_live_or_before_expected_end (test_result_gates.ResultsTest.test_hold_live_or_before_expected_end) ... ok
+test_scorecard_late_fixture_and_final_timestamp (test_result_gates.ResultsTest.test_scorecard_late_fixture_and_final_timestamp) ... ok
+test_daily_cap_and_expiry (test_schedule_policy.ScheduleTests.test_daily_cap_and_expiry) ... ok
+test_dst_day_cap (test_schedule_policy.ScheduleTests.test_dst_day_cap) ... ok
+test_optional_suppressed_next_day (test_schedule_policy.ScheduleTests.test_optional_suppressed_next_day) ... ok
+test_priority_collision_and_spacing (test_schedule_policy.ScheduleTests.test_priority_collision_and_spacing) ... ok
+test_scorecard_moves_no_more_than_12h (test_schedule_policy.ScheduleTests.test_scorecard_moves_no_more_than_12h) ... ok
+test_scorecard_unresolvable_blocks (test_schedule_policy.ScheduleTests.test_scorecard_unresolvable_blocks) ... ok
+test_transfer_waits_for_review (test_schedule_policy.ScheduleTests.test_transfer_waits_for_review) ... ok
+test_transfer_without_review_is_skipped (test_schedule_policy.ScheduleTests.test_transfer_without_review_is_skipped) ... ok
+
+----------------------------------------------------------------------
+Ran 53 tests in 0.337s
+
+OK

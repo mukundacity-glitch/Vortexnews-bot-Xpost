@@ -38,12 +38,24 @@ The owner asked why the X bot is not posting and requested a fix.
   It is not merged and does not restore posting; the route decision below is
   still required. Check the final PR head for any later CI result.
 
-## Required posting decision
+## Selected route and implemented publisher
 
-An asynchronous clarification is pending: add posting for approved FPL drafts,
-keeping approval mode, or restore the old automatic transfer-news bot. The
-repository reset and its specific-post approval rules make that choice material.
-Finish independent calendar/CI repairs while waiting; do not restore an old
-publisher, disable approval, fabricate a post or publish a test to guess intent.
-The prior automatic-plugin upgrade in the other workspace was interrupted and
-was not published by this task.
+The owner explicitly selected “Schedule approved FPL drafts through Buffer”.
+The same recovery PR now includes the exact-packet approval workflow, image
+upload, calendar/canonical forecast checks, actual remote queue/history conflict
+planning and a durable reservation before any remote write. See
+`docs/BUFFER_PUBLISHING.md` for preparation, approval, scheduling and recovery.
+The workflow runs only on main for the repository owner's manual dispatch;
+Buffer delivers each approved post automatically at its specified time.
+
+Publishing is not enabled inside preview generators and no specific post has
+been approved in this task. No synthetic test post was queued. The new client
+has a read-only inspection command exercised by the existing health workflow;
+offline tests cover uploads, exact scheduling, failed verification and ambiguous
+timeouts. Live write scopes are verified on the first real approved schedule.
+
+Forecast freshness is checked at publication time. The current canonical reader
+must supply the same GW/run/hash; a post-deadline watchlist is held when the
+upstream current edition has moved to another GW. Do not bypass that constraint.
+Repository secret inventory is inaccessible to this GitHub integration (HTTP403);
+successful read-only runs establish only the capabilities actually exercised.

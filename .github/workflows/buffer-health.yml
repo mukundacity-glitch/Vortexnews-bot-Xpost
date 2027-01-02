@@ -18,7 +18,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Test rate-limit handling without credentials
         run: python3 -m unittest discover -s tests -p test_buffer_health.py
-      - name: Verify saved Buffer token and X queue (read only)
+      - name: Verify saved token, X queue and publisher history contract (read only)
         env:
           BUFFER_X_API_KEY: ${{ secrets.BUFFER_X_API_KEY }}
-        run: python3 buffer_health.py
+        run: python3 buffer_client.py

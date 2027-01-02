@@ -1,0 +1,131 @@
+name: Schedule approved FPL draft to X
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: Review first; schedule only the exact owner-approved packet
+        type: choice
+        options: [review, schedule]
+        default: review
+        required: true
+      packet:
+        description: Prepared packet path under data/drafts (ending in post.json)
+        type: string
+        required: true
+      approved_sha256:
+        description: For schedule, the exact packet SHA256 reviewed by the owner
+        type: string
+        required: false
+      confirm_buffer_history_complete:
+        description: I checked X; all recent and scheduled original X posts are represented in Buffer
+        type: boolean
+        default: false
+        required: true
+permissions:
+  contents: write
+concurrency:
+  group: buffer-x-publisher
+  cancel-in-progress: false
+jobs:
+  schedule:
+    if: github.ref == 'refs/heads/main' && github.actor == github.repository_owner
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: requirements-posts.txt
+      - name: Install dependencies
+        run: python3 -m pip install -r requirements-posts.txt
+      - name: Check exact approval before remote access
+        env:
+          ACTION: ${{ inputs.action }}
+          PACKET: ${{ inputs.packet }}
+          APPROVED_SHA256: ${{ inputs.approved_sha256 }}
+          BUFFER_HISTORY_CONFIRMED: ${{ inputs.confirm_buffer_history_complete }}
+        run: |
+          python3 - <<'PY'
+          import os
+          from buffer_publish import ROOT, packet, digest
+          value, _ = packet(ROOT, os.environ['PACKET'])
+          if os.environ['ACTION'] == 'schedule' and os.environ['APPROVED_SHA256'] != digest(value):
+              raise SystemExit('Exact reviewed packet SHA256 approval is required')
+          if os.environ['ACTION'] == 'schedule' and os.environ['BUFFER_HISTORY_CONFIRMED'] != 'true':
+              raise SystemExit('Verify actual X history and Buffer coverage before scheduling')
+          PY
+      - name: Check canonical reader access
+        env:
+          FPL_DATA_READ_TOKEN: ${{ secrets.FPL_DATA_READ_TOKEN }}
+        run: |
+          if [ -z "$FPL_DATA_READ_TOKEN" ]; then
+            echo 'FPL_DATA_READ_TOKEN must grant read access to MY-FPL-DATA Contents and Actions.'
+            exit 1
+          fi
+      - name: Read pinned canonical consumer (never write upstream)
+        uses: actions/checkout@v4
+        with:
+          repository: mukundacity-glitch/MY-FPL-DATA
+          ref: e68988a763c2a0c7ee0e56494fc4aaf0b130082e
+          token: ${{ secrets.FPL_DATA_READ_TOKEN }}
+          path: .forecast-source
+          sparse-checkout: consumer
+          persist-credentials: false
+      - name: Review or reserve exact approved post
+        env:
+          ACTION: ${{ inputs.action }}
+          PACKET: ${{ inputs.packet }}
+          APPROVED_SHA256: ${{ inputs.approved_sha256 }}
+          BUFFER_HISTORY_CONFIRMED: ${{ inputs.confirm_buffer_history_complete }}
+          ATTEMPT: ${{ github.run_id }}-${{ github.run_attempt }}
+          BUFFER_X_API_KEY: ${{ secrets.BUFFER_X_API_KEY }}
+          FPL_DATA_READ_TOKEN: ${{ secrets.FPL_DATA_READ_TOKEN }}
+          FPL_ENTRY_ID: ${{ secrets.FPL_ENTRY_ID }}
+        run: |
+          if [ "$ACTION" = review ]; then
+            python3 buffer_publish.py review --packet "$PACKET" --consumer .forecast-source/consumer
+          else
+            python3 buffer_publish.py reserve --packet "$PACKET" --consumer .forecast-source/consumer --approve-sha256 "$APPROVED_SHA256" --attempt "$ATTEMPT"
+          fi
+      - name: Commit durable reservation before any Buffer write
+        if: inputs.action == 'schedule'
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- data/scheduled_posts.json
+          git commit --only -m 'Reserve exact approved X draft [skip ci]' -- data/scheduled_posts.json
+          git push origin HEAD:main
+      - name: Upload graphic and schedule, then verify actual remote queue
+        id: submit
+        if: inputs.action == 'schedule'
+        env:
+          PACKET: ${{ inputs.packet }}
+          APPROVED_SHA256: ${{ inputs.approved_sha256 }}
+          BUFFER_HISTORY_CONFIRMED: ${{ inputs.confirm_buffer_history_complete }}
+          ATTEMPT: ${{ github.run_id }}-${{ github.run_attempt }}
+          BUFFER_X_API_KEY: ${{ secrets.BUFFER_X_API_KEY }}
+          FPL_DATA_READ_TOKEN: ${{ secrets.FPL_DATA_READ_TOKEN }}
+          FPL_ENTRY_ID: ${{ secrets.FPL_ENTRY_ID }}
+        run: python3 buffer_publish.py submit --packet "$PACKET" --consumer .forecast-source/consumer --approve-sha256 "$APPROVED_SHA256" --attempt "$ATTEMPT"
+      - name: Persist outcome, including uncertain attempts
+        if: always() && steps.submit.outcome != 'skipped' && inputs.action == 'schedule'
+        run: |
+          git add -- data/scheduled_posts.json
+          if git diff --cached --quiet; then exit 0; fi
+          git commit --only -m 'Record Buffer scheduling outcome [skip ci]' -- data/scheduled_posts.json
+          git push origin HEAD:main
+      - name: Retain public scheduling evidence only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: buffer-review-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            out/buffer-review.json
+            out/buffer-conflicts.json
+            data/scheduled_posts.json
+          if-no-files-found: ignore
+          retention-days: 30
