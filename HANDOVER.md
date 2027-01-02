@@ -31,7 +31,12 @@ The owner asked why the X bot is not posting and requested a fix.
   font path; the local harness resolved that path to the matching actual
   Matplotlib-bundled DejaVu files without changing render code or test assertions.
   Linux CI is the authority for the unmodified production font-path behavior.
-  Calendar authority lint, actionlint and diff checks pass. Remote CI pending.
+  Calendar authority lint, actionlint and diff checks pass. Linux CI run
+  53242890290 passed all53 tests using native production font paths, plus the
+  contract and syntax checks. Draft PR135 contains this independent repair:
+  https://github.com/mukundacity-glitch/Vortexnews-bot-Xpost/pull/135
+  It is not merged and does not restore posting; the route decision below is
+  still required. Check the final PR head for any later CI result.
 
 ## Required posting decision
 
