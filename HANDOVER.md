@@ -59,3 +59,10 @@ must supply the same GW/run/hash; a post-deadline watchlist is held when the
 upstream current edition has moved to another GW. Do not bypass that constraint.
 Repository secret inventory is inaccessible to this GitHub integration (HTTP403);
 successful read-only runs establish only the capabilities actually exercised.
+
+Final live readiness check 53299149199 passed the new Buffer target/queue/history
+queries (zero pending/error, 158 retained sent records, cap ten) and the existing
+FPL_DATA_READ_TOKEN's canonical Contents/Actions read access. Linux CI
+53299149097 passed all 69 tests. A fresh official calendar refresh/load in an
+isolated scratch root validated all 38 gameweeks. No live media/create request
+was used as a synthetic test.
