@@ -43,6 +43,7 @@ jobs:
       - name: Install dependencies
         run: python3 -m pip install -r requirements-posts.txt
       - name: Check exact approval before remote access
+        id: packet
         env:
           ACTION: ${{ inputs.action }}
           PACKET: ${{ inputs.packet }}
@@ -57,8 +58,11 @@ jobs:
               raise SystemExit('Exact reviewed packet SHA256 approval is required')
           if os.environ['ACTION'] == 'schedule' and os.environ['BUFFER_HISTORY_CONFIRMED'] != 'true':
               raise SystemExit('Verify actual X history and Buffer coverage before scheduling')
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              output.write('requires_forecast=' + str(value['draft']['window'] != 'day_review').lower() + '\n')
           PY
       - name: Check canonical reader access
+        if: steps.packet.outputs.requires_forecast == 'true'
         env:
           FPL_DATA_READ_TOKEN: ${{ secrets.FPL_DATA_READ_TOKEN }}
         run: |
@@ -67,6 +71,7 @@ jobs:
             exit 1
           fi
       - name: Read pinned canonical consumer (never write upstream)
+        if: steps.packet.outputs.requires_forecast == 'true'
         uses: actions/checkout@v4
         with:
           repository: mukundacity-glitch/MY-FPL-DATA

@@ -22,3 +22,30 @@ jobs:
         env:
           BUFFER_X_API_KEY: ${{ secrets.BUFFER_X_API_KEY }}
         run: python3 buffer_client.py
+      - name: Verify canonical forecast read access (no content publication)
+        env:
+          FPL_DATA_READ_TOKEN: ${{ secrets.FPL_DATA_READ_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          from urllib.error import HTTPError, URLError
+          from urllib.request import Request, urlopen
+          token = os.environ.get('FPL_DATA_READ_TOKEN')
+          if not token:
+              raise SystemExit('FPL_DATA_READ_TOKEN is missing; forecast posts cannot be scheduled until read access is configured.')
+          base = 'https://api.github.com/repos/mukundacity-glitch/MY-FPL-DATA'
+          paths = ['/contents/consumer/current.py?ref=e68988a763c2a0c7ee0e56494fc4aaf0b130082e',
+                   '/actions/workflows/live-math-forecast.yml/runs?branch=main&status=success&per_page=1']
+          for path in paths:
+              request = Request(base + path, headers={'Authorization': 'Bearer ' + token, 'Accept': 'application/vnd.github+json'})
+              try:
+                  with urlopen(request, timeout=25) as response:
+                      data = json.load(response)
+              except HTTPError as error:
+                  raise SystemExit('Canonical read access failed: HTTP ' + str(error.code)) from None
+              except (URLError, OSError, ValueError):
+                  raise SystemExit('Canonical read access unavailable; no publication attempted.') from None
+              if path.startswith('/actions') and not data.get('workflow_runs'):
+                  raise SystemExit('No successful canonical main forecast run is available.')
+          print('Verified canonical Contents and Actions read access. No private edition or secret logged; no publication attempted.')
+          PY
